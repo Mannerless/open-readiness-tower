@@ -324,9 +324,12 @@ results exchanged instead of proprietary source documents.
   runs once, whichever programme binds it first. Follow-on lots come after the
   first fill, so the lead time never delays them. It is a new mechanism rather
   than a new value, so it is an arm setting and not an assumption-set patch
-  (the overlay only replaces values of existing parameters). The static
-  critical path does not include the lead time. With the option off no draw,
-  event or ordering changes and reports keep their bytes;
+  (the overlay only replaces values of existing parameters). When the lead
+  time delays the first fill, the static critical path includes it as the
+  pseudo-activity `fill_finish_acquisition` (see [literature priors](literature-priors.md)
+  section 4); a lead time absorbed by slack is omitted. With the option off,
+  or with every node reserved, no draw, event, ordering or critical-path
+  activity is added and reports keep their bytes;
   `simulation/monte_carlo/compare_fill_finish_reservation.py` compares
   0, 50 and 100% reserved (and 0 and 50% with the Day-0 clock) on the default
   run's replicates.
