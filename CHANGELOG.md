@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Monte Carlo critical path: an unreserved fill-finish node's acquisition lead
+  time is the pseudo-activity `fill_finish_acquisition` when it delays the
+  first fill, so that replicate's critical activities and bottlenecks name it
+  and the arm summary's bottleneck frequencies count it. The
+  single-point-of-failure sweep names it when the lot is still inside the
+  window. A lead time absorbed by slack is omitted. Off, or with every node
+  reserved, those figures are unchanged (`docs/literature-priors.md` section
+  4). Roadmap Phase 2.
 - Tour: a newcomer step after Monte-Carlo runs the 4-node arm under the default
   assumptions and under the opt-in `pandemic_observed` set, with the same small
   stratified replicate count as the Monte-Carlo step, and prints first-GMP-lot
