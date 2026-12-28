@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Tour: a newcomer step after Monte-Carlo runs the 4-node arm under the default
+  assumptions and under the opt-in `pandemic_observed` set, with the same small
+  stratified replicate count as the Monte-Carlo step, and prints first-GMP-lot
+  p50 and the share within 100 days for each (synthetic and uncalibrated). See
+  `docs/walkthrough.md`.
 - Runtime: distinguish late decay ticks and out-of-order commitment updates
   from malformed events in both rejection logs (`late_decay_tick`,
   `out_of_order_event`, `invalid_event`; #145). Contributed by @Aditya27-02 in
