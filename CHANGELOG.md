@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Commitment decay: optional signed attestations. `decay_slots` takes
+  attestations keyed by slot id and a key registry; a verified attestation's
+  `valid_until` counts only when it is earlier than `evidence_expires_at`
+  (`reason_code: ATTESTATION_EXPIRED`). A failed verification is a warning
+  and never extends the slot. Without attestations, `result_bytes` is
+  unchanged. Synthetic keys only. See `docs/commitment-decay.md`. Roadmap
+  Phase 3 (partial).
 - Monte Carlo critical path: an unreserved fill-finish node's acquisition lead
   time is the pseudo-activity `fill_finish_acquisition` when it delays the
   first fill, so that replicate's critical activities and bottlenecks name it
