@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Docs: use tie-aware ranks in the cross-seed lever table in
+  `docs/what-moves-the-answer.md` (#133): negotiation gating varies 5 to 8
+  and review keyed to the pathway varies 8 to 10, with tied levers sharing
+  a rank. No share change or SE changed.
 - Mock Day-0 exercise: close the per-desk blind spots with test items, not a
   new rubric rule (#108, #110). Fill-finish commitments carry the node's
   attested status, evidence age and verification. The two fill-finish traps
