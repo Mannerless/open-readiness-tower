@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Monte Carlo critical path: an unreserved fill-finish node's acquisition lead
+  time is the pseudo-activity `fill_finish_acquisition` when it delays the
+  first fill, so that replicate's critical activities and bottlenecks name it
+  and the arm summary's bottleneck frequencies count it. The
+  single-point-of-failure sweep names it when the lot is still inside the
+  window. A lead time absorbed by slack is omitted. Off, or with every node
+  reserved, those figures are unchanged (`docs/literature-priors.md` section
+  4). Roadmap Phase 2.
 - Original allocator: opt-in dependency checks. `BioreactorAllocationSolver.solve`
   takes a keyword-only `dependencies` argument (`AllocatorDependencies`) that runs
   the strict planner's cold-storage, formulation, fill-finish, transit and hold
