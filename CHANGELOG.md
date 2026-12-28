@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Tour: a newcomer step after Monte-Carlo runs the 4-node arm under the default
+  assumptions and under the opt-in `pandemic_observed` set, with the same small
+  stratified replicate count as the Monte-Carlo step, and prints first-GMP-lot
+  p50 and the share within 100 days for each (synthetic and uncalibrated). See
+  `docs/walkthrough.md`.
 - Original allocator: opt-in dependency checks. `BioreactorAllocationSolver.solve`
   takes a keyword-only `dependencies` argument (`AllocatorDependencies`) that runs
   the strict planner's cold-storage, formulation, fill-finish, transit and hold
