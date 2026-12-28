@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Commitment decay: optional signed attestations. `decay_slots` takes
+  attestations keyed by slot id and a key registry; a verified attestation's
+  `valid_until` counts only when it is earlier than `evidence_expires_at`
+  (`reason_code: ATTESTATION_EXPIRED`). A failed verification is a warning
+  and never extends the slot. Without attestations, `result_bytes` is
+  unchanged. Synthetic keys only. See `docs/commitment-decay.md`. Roadmap
+  Phase 3 (partial).
 - Original allocator: opt-in dependency checks. `BioreactorAllocationSolver.solve`
   takes a keyword-only `dependencies` argument (`AllocatorDependencies`) that runs
   the strict planner's cold-storage, formulation, fill-finish, transit and hold
