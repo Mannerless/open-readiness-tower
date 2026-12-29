@@ -278,8 +278,20 @@ from the same fixture, triangular 7/30/60 days
 (`fill_finish_reservation.activation_lag_days`, uncalibrated). The low end is
 one week; the mode one month, the audited switch-on; the long tail two
 months. The lag is applied once per reserved node before its first fill, on
-the same clock as the acquisition lead time. Without a reserved share the
-default still treats every node as reserved, so the lag then applies to every
+the same clock as the acquisition lead time. That shared clock defaults to
+`binding`, the existing fill-finish wait clock: switch-on starts only when
+the node is bound, just before the first fill. The cited case points the
+other way. The audited programme reserved fill-finish capacity in August
+2020 and the first fill-finish activity followed about a month later, so
+switch-on is triggered at Day 0 (the call-off), in parallel with
+drug-substance work. That Day-0 reading is
+`--fill-finish-activation-lag --fill-finish-lead-time-clock arrival`, and it
+is the central reading of the lag. The binding-clock lag is an upper bound
+(switch-on starting only when the first fill is needed), not the central
+reading. The shared default stays `binding` so a reserved-share run that
+does not set the clock keeps the acquisition lead time's existing default;
+the lag has no separate clock flag. Without a reserved share the default
+still treats every node as reserved, so the lag then applies to every
 fill-finish node. Off, reserved capacity stays usable at once.
 
 The static critical path, bottleneck and single-point-of-failure figures
@@ -319,6 +331,8 @@ weighted share of replicates whose fill-finish node was pre-reserved.
 | 4 nodes | reserved 50%, clock Day 0 | 82.218 | 128.74 | 0.765 | 2000 | 3817.79 | 0.7405 | +3.989 |
 | 4 nodes | reserved 100%, activation lag | 111.23 | 154.392 | 0.2108 | 0 | 602.89 | 1 | +32.526 |
 | 4 nodes | reserved 50%, activation lag | 119.654 | beyond horizon | 0.155 | 0 | 481.359 | 0.7405 | +38.82 |
+| 4 nodes | reserved 100%, activation lag, clock Day 0 | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | +0.032 |
+| 4 nodes | reserved 50%, activation lag, clock Day 0 | 82.218 | 128.74 | 0.765 | 2000 | 3817.79 | 0.7405 | +3.989 |
 | 4 + 20 nodes | default (all pre-reserved) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | | |
 | 4 + 20 nodes | reserved 0% | 159.711 | beyond horizon | 0.0066 | 0 | 19.708 | 0 | +69.651 |
 | 4 + 20 nodes | reserved 50% | 81.242 | 134.028 | 0.7841 | 2000 | 3300.34 | 0.9132 | +5.168 |
@@ -327,6 +341,8 @@ weighted share of replicates whose fill-finish node was pre-reserved.
 | 4 + 20 nodes | reserved 50%, clock Day 0 | 80.222 | 112.611 | 0.8329 | 3000 | 3679.69 | 0.9132 | +1.917 |
 | 4 + 20 nodes | reserved 100%, activation lag | 111.422 | 140.475 | 0.2533 | 0 | 729.226 | 1 | +31.955 |
 | 4 + 20 nodes | reserved 50%, activation lag | 113.488 | 156.502 | 0.1993 | 0 | 531.179 | 0.9132 | +34.728 |
+| 4 + 20 nodes | reserved 100%, activation lag, clock Day 0 | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | +0.054 |
+| 4 + 20 nodes | reserved 50%, activation lag, clock Day 0 | 80.222 | 112.611 | 0.8329 | 3000 | 3679.69 | 0.9132 | +1.917 |
 | 4 + 20 nodes, negotiation-gated | default (all pre-reserved) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | | |
 | 4 + 20 nodes, negotiation-gated | reserved 0% | 159.073 | beyond horizon | 0.0033 | 0 | 13.139 | 0 | +69.543 |
 | 4 + 20 nodes, negotiation-gated | reserved 50% | 83.751 | 147.523 | 0.7523 | 2000 | 2745.56 | 0.8738 | +7.011 |
@@ -335,6 +351,8 @@ weighted share of replicates whose fill-finish node was pre-reserved.
 | 4 + 20 nodes, negotiation-gated | reserved 50%, clock Day 0 | 81.674 | 116.216 | 0.8223 | 2000 | 3261.2 | 0.8738 | +2.339 |
 | 4 + 20 nodes, negotiation-gated | reserved 100%, activation lag | 110.517 | 147.49 | 0.2438 | 0 | 643.874 | 1 | +31.862 |
 | 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag | 114.065 | 161.9 | 0.202 | 0 | 526.927 | 0.8738 | +35.039 |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, activation lag, clock Day 0 | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | +0.016 |
+| 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag, clock Day 0 | 81.674 | 116.216 | 0.8223 | 2000 | 3261.2 | 0.8738 | +2.339 |
 
 "Beyond horizon" means the quantile lies past day 180. The mean first-lot
 difference covers only replicates where both runs reach the lot, so with none
@@ -348,12 +366,19 @@ to 0.91 of replicates against about 0.74 in the 4-node arm. Reserving every
 node is the default. The lead-time prior is weak evidence and the 100-day
 shares move strongly with it, so read the table as "pre-reserved fill-finish
 capacity is a precondition of the default timeline", not as a quantity.
-With the activation lag on, reserving every node no longer reproduces the
-default: the first-GMP-lot p50 moves to 111.23 / 111.422 / 110.517 days and
-the share within 100 days to 0.2108 / 0.2533 / 0.2438. Half reserved with the
-lag is later still (119.654 / 113.488 / 114.065 days), because unreserved
-nodes still wait the longer acquisition lead time. The lag prior rests on one
-audited case and is uncalibrated.
+The binding-clock lag rows are an upper bound: switch-on starts only when the
+first fill is needed, so the whole lag lands on the critical path. With every
+node reserved the first-GMP-lot p50 moves to 111.23 / 111.422 / 110.517 days
+and the share within 100 days to 0.2108 / 0.2533 / 0.2438; half reserved is
+later still (119.654 / 113.488 / 114.065 days). The central reading starts
+switch-on at Day 0. With every node reserved the Day-0 lag is almost entirely
+absorbed by slack: p50 stays 79.441 / 78.14 / 78.66, the 100-day share stays
+0.8289 / 0.8621 / 0.8594, and the mean first-lot slip is +0.032 / +0.054 /
++0.016 days. Half reserved on the Day-0 clock matches half reserved with the
+Day-0 acquisition clock and no lag (82.218 / 80.222 / 81.674 days; share
+0.765 / 0.8329 / 0.8223), because the reserved nodes' lag finishes before the
+fill is ready and the unreserved nodes still wait the acquisition lead time.
+The lag prior rests on one audited case and is uncalibrated.
 
 **Limits.** Reservation is drawn per node, so the realised share varies by
 replicate around the expected one. The critical-path figures use the static

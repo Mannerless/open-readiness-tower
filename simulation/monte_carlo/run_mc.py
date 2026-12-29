@@ -113,7 +113,10 @@ Design choices:
   capacity is usable at once. On, a reserved node, once bound, waits an
   activation lag drawn from the same fixture (triangular 7/30/60 days) on
   ``fill_finish_activation_lag:<node>``, on the same clock as the acquisition
-  lead time. Without a reserved share the default still treats every node as
+  lead time (default ``binding``). The central reading of the lag is the Day-0
+  clock (``--fill-finish-lead-time-clock arrival``): switch-on starts at the
+  call-off, in parallel with drug-substance work. Binding-clock lag is an
+  upper bound. Without a reserved share the default still treats every node as
   reserved, so the lag applies to every fill-finish node. When the lag delays
   the first fill, the static critical path includes ``fill_finish_activation``.
   Without the flag nothing is added, so default reports keep their bytes.

@@ -337,12 +337,16 @@ results exchanged instead of proprietary source documents.
   makes a reserved node wait an activation lag drawn once per node from
   `fill_finish_activation_lag:<node>` (triangular 7/30/60 days,
   `fill_finish_reservation.activation_lag_days`, uncalibrated) before its
-  first fill, on the same clock. Without a reserved share every node is
-  treated as reserved, so the lag then applies to every fill-finish node.
-  When that lag delays the first fill, the static critical path includes it
-  as `fill_finish_activation`. Off, reserved capacity is usable at once and
+  first fill, on the same clock. That clock defaults to `binding` (the
+  existing fill-finish wait clock). The central reading of the lag is the
+  Day-0 clock (`--fill-finish-lead-time-clock arrival`): switch-on starts at
+  the call-off, in parallel with drug-substance work. Binding-clock lag is
+  an upper bound. Without a reserved share every node is treated as
+  reserved, so the lag then applies to every fill-finish node. When that
+  lag delays the first fill, the static critical path includes it as
+  `fill_finish_activation`. Off, reserved capacity is usable at once and
   reports keep their bytes; the comparison also reports 100% and 50%
-  reserved with the lag on.
+  reserved with the lag on, on both clocks.
 - Opt-in site-licensure step (`simulation/twin/site_licensure.py`, inputs in
   `simulation/fixtures/site_licensure_step.json`; `run_mc.py
   --site-licensure-step`, an arm's `site_licensure_step`, or

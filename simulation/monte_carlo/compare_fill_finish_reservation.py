@@ -12,9 +12,12 @@ and 0.5 counting the lead time from Day 0 (``arrival``), a bracket for a
 response that starts acquiring fill-finish capacity at once. Unreserved nodes
 wait an acquisition lead time drawn from the registered prior
 ``simulation/fixtures/fill_finish_reservation.json`` (triangular 30/60/150
-days; docs/literature-priors.md section 4). Two further rows turn on the
-opt-in activation lag for reserved nodes (triangular 7/30/60 days) at 100%
-and 50% reserved. Reservation, lead-time and activation-lag draws use their
+days; docs/literature-priors.md section 4). Further rows turn on the opt-in
+activation lag for reserved nodes (triangular 7/30/60 days) at 100% and 50%
+reserved, first on the binding clock (switch-on only when the first fill is
+needed: an upper bound) and then on the Day-0 clock (``arrival``: switch-on
+starts at the call-off, in parallel with drug-substance work: the central
+reading of the audited case). Reservation, lead-time and activation-lag draws use their
 own named streams, so every run shares scenarios, federations and durations;
 the script checks that the replicates match and refuses to report otherwise.
 
@@ -56,6 +59,8 @@ VARIANTS: Tuple[Tuple[str, float, str, bool], ...] = (
     ("reserved 50%, clock Day 0", 0.5, "arrival", False),
     ("reserved 100%, activation lag", 1.0, "binding", True),
     ("reserved 50%, activation lag", 0.5, "binding", True),
+    ("reserved 100%, activation lag, clock Day 0", 1.0, "arrival", True),
+    ("reserved 50%, activation lag, clock Day 0", 0.5, "arrival", True),
 )
 NOTICE = ("Synthetic, illustrative and uncalibrated. The default treats every fill-finish node as pre-reserved and "
           "immediately usable; the variants make unreserved fill-finish capacity wait an acquisition lead time, and "

@@ -396,6 +396,25 @@ def test_reserved_node_first_fill_moves_by_exactly_the_sampled_lag(twin):
     assert "fill_finish_acquisition" not in kinds
 
 
+def test_arrival_clock_activation_lag_starts_at_day_0(twin):
+    nodes, draws, scenario, (cmo,) = world()
+    lag_dist = load_fill_finish_reservation_config().activation_lag_days
+    off = single(nodes, draws, scenario, twin, reservation([cmo]))
+    on = single(nodes, draws, scenario, twin, reservation([cmo], clock="arrival", activation_lag=lag_dist))
+    wait = lag(cmo)
+    ready = off.activities[FILL].start_day
+    assert ready == 61.0 and wait <= 60
+    # Switch-on runs from Day 0, in parallel with drug-substance work, so a lag
+    # shorter than the fill's predecessors is absorbed by slack.
+    assert on.activities[FILL].start_day == pytest.approx(ready)
+    assert on.milestones["days_to_first_gmp_lot"] == pytest.approx(67.0)
+    late = Triangular(low=70, mode=80, high=90)
+    delayed = single(nodes, draws, scenario, twin, reservation([cmo], clock="arrival", activation_lag=late))
+    late_wait = lag(cmo, late)
+    assert delayed.activities[FILL].start_day == pytest.approx(late_wait)
+    assert delayed.milestones["days_to_first_gmp_lot"] == pytest.approx(late_wait + 6.0)
+
+
 def test_activation_lag_runs_once_across_programmes(twin):
     nodes, draws, scenario, (cmo,) = world()
     lag_dist = load_fill_finish_reservation_config().activation_lag_days
@@ -453,13 +472,20 @@ def test_comparison_includes_activation_lag_rows():
     arms = [load_arm(ARMS / "arm_4_nodes.json")]
     variants = (("reserved 100%", 1.0, "binding", False),
                 ("reserved 100%, activation lag", 1.0, "binding", True),
-                ("reserved 50%, activation lag", 0.5, "binding", True))
+                ("reserved 50%, activation lag", 0.5, "binding", True),
+                ("reserved 100%, activation lag, clock Day 0", 1.0, "arrival", True),
+                ("reserved 50%, activation lag, clock Day 0", 0.5, "arrival", True))
     a = compare(arms, 5, 14, variants=variants)
     b = compare(arms, 5, 14, variants=variants)
     assert comparison_bytes(a) == comparison_bytes(b)
     res = a["results"]["4 nodes"]
     assert res["reserved 100%"]["versus_default"]["first_lot_mean_difference_days"] == 0
-    assert res["reserved 100%, activation lag"]["versus_default"]["first_lot_mean_difference_days"] > 0
+    binding = res["reserved 100%, activation lag"]["versus_default"]["first_lot_mean_difference_days"]
+    arrival = res["reserved 100%, activation lag, clock Day 0"]["versus_default"]["first_lot_mean_difference_days"]
+    assert binding > 0
+    assert 0 <= arrival < binding  # Day-0 switch-on is partly absorbed by slack
     table = render_markdown(a)
     assert "| 4 nodes | reserved 100%, activation lag |" in table
     assert "| 4 nodes | reserved 50%, activation lag |" in table
+    assert "| 4 nodes | reserved 100%, activation lag, clock Day 0 |" in table
+    assert "| 4 nodes | reserved 50%, activation lag, clock Day 0 |" in table
