@@ -328,11 +328,25 @@ results exchanged instead of proprietary source documents.
   time delays the first fill, the static critical path includes it as the
   pseudo-activity `fill_finish_acquisition` (see [literature priors](literature-priors.md)
   section 4); a lead time absorbed by slack is omitted. With the option off,
-  or with every node reserved, no draw, event, ordering or critical-path
-  activity is added and reports keep their bytes;
+  or with every node reserved and the activation lag off, no draw, event,
+  ordering or critical-path activity is added and reports keep their bytes;
   `simulation/monte_carlo/compare_fill_finish_reservation.py` compares
   0, 50 and 100% reserved (and 0 and 50% with the Day-0 clock) on the default
-  run's replicates.
+  run's replicates. A further opt-in, the arm field
+  `fill_finish_activation_lag` or `run_mc.py --fill-finish-activation-lag`,
+  makes a reserved node wait an activation lag drawn once per node from
+  `fill_finish_activation_lag:<node>` (triangular 7/30/60 days,
+  `fill_finish_reservation.activation_lag_days`, uncalibrated) before its
+  first fill, on the same clock. That clock defaults to `binding` (the
+  existing fill-finish wait clock). The central reading of the lag is the
+  Day-0 clock (`--fill-finish-lead-time-clock arrival`): switch-on starts at
+  the call-off, in parallel with drug-substance work. Binding-clock lag is
+  an upper bound. Without a reserved share every node is treated as
+  reserved, so the lag then applies to every fill-finish node. When that
+  lag delays the first fill, the static critical path includes it as
+  `fill_finish_activation`. Off, reserved capacity is usable at once and
+  reports keep their bytes; the comparison also reports 100% and 50%
+  reserved with the lag on, on both clocks.
 - Opt-in site-licensure step (`simulation/twin/site_licensure.py`, inputs in
   `simulation/fixtures/site_licensure_step.json`; `run_mc.py
   --site-licensure-step`, an arm's `site_licensure_step`, or
