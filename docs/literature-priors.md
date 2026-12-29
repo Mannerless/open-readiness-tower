@@ -214,7 +214,8 @@ independent sources agree, though the most quantitative is grey literature);
 
 **Default.** `gmp_lot_released` 6 days (4.8/6/9), needing a fill-finish node;
 the lot interval is 14 days. Fill-finish capacity is either available or not:
-no reservation or acquisition lead time is modelled.
+no reservation, acquisition lead time or activation lag is modelled. Reserved
+capacity, when the reservation option is on, is treated as usable at once.
 
 **What the evidence says.**
 
@@ -237,6 +238,10 @@ no reservation or acquisition lead time is modelled.
   review and testing, at the time of the conditional marketing authorisation…
   with no delay". Official batch release can be off the critical path when
   prepared in advance; no duration is given.
+- National Audit Office (2020), HC 1071, pp. 28 and 30 (stated): in the one
+  audited case found for the 2020-2022 pandemic, a national programme reserved
+  fill-finish capacity in August 2020 and the first fill-finish activity
+  followed about a month later.
 
 **Interpretation.** No published duration was found for the fill, inspect and
 release step itself, so the 6-day step can be neither supported nor
@@ -244,7 +249,9 @@ contradicted; read it as "pre-reserved capacity". The literature does speak to
 *acquiring* capacity: about 1 to 3 months to start at a contract manufacturer,
 and reserved windows opening about 1 to 5 months after agreement. A scenario
 without pre-reserved fill-finish would need a lead time of weeks to months
-that the model does not represent. Nothing was found on lot interval.
+that the model does not represent. The audited reservation is a single case,
+not a distribution: even reserved capacity took about a month to switch on.
+Nothing was found on lot interval.
 
 **Evidence strength: weak** (grey literature, partly plans).
 
@@ -265,6 +272,28 @@ only once a lot is waiting, an upper bound), or at Day 0 (`arrival`:
 acquisition of every unreserved node starts at once, a lower bound). Binding
 prefers reserved nodes after attested status. Default runs never read it.
 
+A second opt-in, `run_mc.py --fill-finish-activation-lag` (or an arm's
+`fill_finish_activation_lag`), gives reserved nodes an activation lag drawn
+from the same fixture, triangular 7/30/60 days
+(`fill_finish_reservation.activation_lag_days`, uncalibrated). The low end is
+one week; the mode one month, the audited switch-on; the long tail two
+months. The lag is applied once per reserved node before its first fill, on
+the same clock as the acquisition lead time. That shared clock defaults to
+`binding`, the existing fill-finish wait clock: switch-on starts only when
+the node is bound, just before the first fill. The cited case points the
+other way. The audited programme reserved fill-finish capacity in August
+2020 and the first fill-finish activity followed about a month later, so
+switch-on is triggered at Day 0 (the call-off), in parallel with
+drug-substance work. That Day-0 reading is
+`--fill-finish-activation-lag --fill-finish-lead-time-clock arrival`, and it
+is the central reading of the lag. The binding-clock lag is an upper bound
+(switch-on starting only when the first fill is needed), not the central
+reading. The shared default stays `binding` so a reserved-share run that
+does not set the clock keeps the acquisition lead time's existing default;
+the lag has no separate clock flag. Without a reserved share the default
+still treats every node as reserved, so the lag then applies to every
+fill-finish node. Off, reserved capacity stays usable at once.
+
 The static critical path, bottleneck and single-point-of-failure figures
 represent that wait as a pseudo-activity, `fill_finish_acquisition`. The wait
 is time until an unreserved fill-finish node can take a first fill, so it is
@@ -278,17 +307,19 @@ off the chain, the bottleneck list and the single-point-of-failure sweep. The
 sweep names the wait when removing its resource would make a milestone
 infeasible and the base case still reaches that milestone inside the window. A
 base case the lead time has already pushed past the window is not attributed
-to the wait. With the option off, or with every node reserved, no
-pseudo-activity is added and those figures are unchanged.
+to the wait. With the option off, or with every node reserved and the
+activation lag off, no pseudo-activity is added and those figures are
+unchanged. With the activation lag on, a reserved node's wait is the
+pseudo-activity `fill_finish_activation`, represented the same way.
 
     python simulation/monte_carlo/compare_fill_finish_reservation.py --n 280 --base-seed 7
 
 **Synthetic, illustrative, uncalibrated; simulated, not a forecast.** Seed 7,
 the three standard arms. The default run converges at 224 replicates per arm
 (the published figures, every node pre-reserved); each variant runs exactly
-those 224 replicates with common random numbers (reservation and lead-time
-draws use their own streams). "Bound node reserved" is the weighted share of
-replicates whose fill-finish node was pre-reserved.
+those 224 replicates with common random numbers (reservation, lead-time and
+activation-lag draws use their own streams). "Bound node reserved" is the
+weighted share of replicates whose fill-finish node was pre-reserved.
 
 | Arm | Fill-finish capacity | First GMP lot p50 (d) | p90 (d) | Share within 100 d | Doses by day 100 p50 | Doses by day 100 mean | Bound node reserved | First lot vs default (mean d) |
 |---|---|---|---|---|---|---|---|---|
@@ -298,18 +329,30 @@ replicates whose fill-finish node was pre-reserved.
 | 4 nodes | reserved 100% | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | 0 |
 | 4 nodes | reserved 0%, clock Day 0 | 94.033 | 139.74 | 0.5555 | 1000 | 2462.63 | 0 | +15.799 |
 | 4 nodes | reserved 50%, clock Day 0 | 82.218 | 128.74 | 0.765 | 2000 | 3817.79 | 0.7405 | +3.989 |
+| 4 nodes | reserved 100%, activation lag | 111.23 | 154.392 | 0.2108 | 0 | 602.89 | 1 | +32.526 |
+| 4 nodes | reserved 50%, activation lag | 119.654 | beyond horizon | 0.155 | 0 | 481.359 | 0.7405 | +38.82 |
+| 4 nodes | reserved 100%, activation lag, clock Day 0 | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | +0.032 |
+| 4 nodes | reserved 50%, activation lag, clock Day 0 | 82.218 | 128.74 | 0.765 | 2000 | 3817.79 | 0.7405 | +3.989 |
 | 4 + 20 nodes | default (all pre-reserved) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | | |
 | 4 + 20 nodes | reserved 0% | 159.711 | beyond horizon | 0.0066 | 0 | 19.708 | 0 | +69.651 |
 | 4 + 20 nodes | reserved 50% | 81.242 | 134.028 | 0.7841 | 2000 | 3300.34 | 0.9132 | +5.168 |
 | 4 + 20 nodes | reserved 100% | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | 0 |
 | 4 + 20 nodes | reserved 0%, clock Day 0 | 94.639 | 134.028 | 0.5594 | 1000 | 2205.18 | 0 | +16.562 |
 | 4 + 20 nodes | reserved 50%, clock Day 0 | 80.222 | 112.611 | 0.8329 | 3000 | 3679.69 | 0.9132 | +1.917 |
+| 4 + 20 nodes | reserved 100%, activation lag | 111.422 | 140.475 | 0.2533 | 0 | 729.226 | 1 | +31.955 |
+| 4 + 20 nodes | reserved 50%, activation lag | 113.488 | 156.502 | 0.1993 | 0 | 531.179 | 0.9132 | +34.728 |
+| 4 + 20 nodes | reserved 100%, activation lag, clock Day 0 | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | +0.054 |
+| 4 + 20 nodes | reserved 50%, activation lag, clock Day 0 | 80.222 | 112.611 | 0.8329 | 3000 | 3679.69 | 0.9132 | +1.917 |
 | 4 + 20 nodes, negotiation-gated | default (all pre-reserved) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | | |
 | 4 + 20 nodes, negotiation-gated | reserved 0% | 159.073 | beyond horizon | 0.0033 | 0 | 13.139 | 0 | +69.543 |
 | 4 + 20 nodes, negotiation-gated | reserved 50% | 83.751 | 147.523 | 0.7523 | 2000 | 2745.56 | 0.8738 | +7.011 |
 | 4 + 20 nodes, negotiation-gated | reserved 100% | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 |
 | 4 + 20 nodes, negotiation-gated | reserved 0%, clock Day 0 | 93.264 | 132.134 | 0.5749 | 1000 | 2030.49 | 0 | +15.842 |
 | 4 + 20 nodes, negotiation-gated | reserved 50%, clock Day 0 | 81.674 | 116.216 | 0.8223 | 2000 | 3261.2 | 0.8738 | +2.339 |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, activation lag | 110.517 | 147.49 | 0.2438 | 0 | 643.874 | 1 | +31.862 |
+| 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag | 114.065 | 161.9 | 0.202 | 0 | 526.927 | 0.8738 | +35.039 |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, activation lag, clock Day 0 | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | +0.016 |
+| 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag, clock Day 0 | 81.674 | 116.216 | 0.8223 | 2000 | 3261.2 | 0.8738 | +2.339 |
 
 "Beyond horizon" means the quantile lies past day 180. The mean first-lot
 difference covers only replicates where both runs reach the lot, so with none
@@ -323,6 +366,19 @@ to 0.91 of replicates against about 0.74 in the 4-node arm. Reserving every
 node is the default. The lead-time prior is weak evidence and the 100-day
 shares move strongly with it, so read the table as "pre-reserved fill-finish
 capacity is a precondition of the default timeline", not as a quantity.
+The binding-clock lag rows are an upper bound: switch-on starts only when the
+first fill is needed, so the whole lag lands on the critical path. With every
+node reserved the first-GMP-lot p50 moves to 111.23 / 111.422 / 110.517 days
+and the share within 100 days to 0.2108 / 0.2533 / 0.2438; half reserved is
+later still (119.654 / 113.488 / 114.065 days). The central reading starts
+switch-on at Day 0. With every node reserved the Day-0 lag is almost entirely
+absorbed by slack: p50 stays 79.441 / 78.14 / 78.66, the 100-day share stays
+0.8289 / 0.8621 / 0.8594, and the mean first-lot slip is +0.032 / +0.054 /
++0.016 days. Half reserved on the Day-0 clock matches half reserved with the
+Day-0 acquisition clock and no lag (82.218 / 80.222 / 81.674 days; share
+0.765 / 0.8329 / 0.8223), because the reserved nodes' lag finishes before the
+fill is ready and the unreserved nodes still wait the acquisition lead time.
+The lag prior rests on one audited case and is uncalibrated.
 
 **Limits.** Reservation is drawn per node, so the realised share varies by
 replicate around the expected one. The critical-path figures use the static
@@ -330,7 +386,10 @@ graph's durations (tech-transfer multipliers and sampled step lengths), so
 they name the wait when it delays that static first fill; a network-model
 pause can move the simulated fill without moving those figures, and the
 reverse. Acquisition always succeeds; there is no failed contract, and no
-cost. A node's lead time runs once even when several programmes use it.
+cost. A node's lead time or activation lag runs once even when several
+programmes use it. Reserved capacity either activates after the lag or, with
+the lag off, at once; a chance that reserved capacity fails to activate is
+not modelled.
 
 ## 5. Emergency regulatory review
 

@@ -18,8 +18,9 @@ Each modelling input is split into parameters with stable ids:
   ``decision_load.escalation_wait.*``: its opt-in sampled prior and the escalation-sweep settings.
 - ``authorisation.<field>``: inputs of the opt-in authorisation step (reference review, reliance
   archetypes, reporting window); used only by runs that switch the step on.
-- ``fill_finish_reservation.<field>``: the opt-in fill-finish acquisition lead-time prior, read only
-  when a run sets a reserved share of fill-finish capacity.
+- ``fill_finish_reservation.<field>``: the opt-in fill-finish wait priors (acquisition lead time for
+  capacity not reserved in advance; activation lag for reserved capacity), read only when a run
+  sets a reserved share of fill-finish capacity or the activation lag.
 - ``site_licensure.<field>``: inputs of the opt-in site-licensure step (start activity, approval-time
   priors, reliance archetypes); used only by runs that switch the step on.
 - ``assumption_set.<set>.<id>``: an opt-in alternative value for parameter ``<id>`` from a named
@@ -86,7 +87,7 @@ DEFAULT_SOURCE = {
     "decision_delay_assumption": "Illustrative assumption for costing late or deferred decisions in the mock Day-0 exercise (docs/decision-load.md). Not a measured escalation time or a property of any real response.",
     "escalation_wait_option": "Opt-in escalation-wait prior or sweep setting for the mock Day-0 exercise, used only when a run passes --escalation-wait sampled or --escalation-sweep (docs/decision-load.md). Prior informed by published analogues: docs/literature-priors.md section 2. Uncalibrated, calibrates nothing; not a measured escalation time or a property of any real response.",
     "authorisation_step": "Illustrative input of the opt-in authorisation step (simulation/twin/authorisation.py), used only when a run passes --authorisation-step. Review-time prior informed by docs/literature-priors.md section 5. Uncalibrated; not a property of any real regulator or programme.",
-    "fill_finish_reservation": "Opt-in prior of the fill-finish acquisition lead time for capacity not reserved in advance (simulation/fixtures/fill_finish_reservation.json), used only when a run sets a reserved share of fill-finish capacity. Rationale and published grey-literature sources: docs/literature-priors.md section 4. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
+    "fill_finish_reservation": "Opt-in priors of fill-finish waits before a first fill (simulation/fixtures/fill_finish_reservation.json): acquisition lead time for capacity not reserved in advance, used when a run sets a reserved share; activation lag for reserved capacity, used when a run sets --fill-finish-activation-lag. Rationale and published sources: docs/literature-priors.md section 4. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
     "site_licensure_step": "Illustrative input of the opt-in site-licensure step (simulation/twin/site_licensure.py; simulation/fixtures/site_licensure_step.json), used only when a run passes --site-licensure-step. Approval-time priors and their weak published evidence: docs/literature-priors.md section 'The site-licensure step'. Uncalibrated; not a property of any real regulator, site or programme.",
     "assumption_set": "Opt-in alternative value from a named assumption set (simulation/fixtures/assumption_sets/), used only when a run passes --assumption-set. Rationale and published sources: docs/literature-priors.md. Informs a prior only; uncalibrated, calibrates nothing, and not measured from any real partner, regulator or programme.",
 }

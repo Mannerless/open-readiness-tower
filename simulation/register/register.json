@@ -2172,6 +2172,14 @@
       "value_sha256": "5cb26fdac72ab7ebef7250413daf9146ba56d97f653527be0bd32bcef4f5e558"
     },
     {
+      "id": "fill_finish_reservation.activation_lag_days",
+      "kind": "fill_finish_reservation",
+      "source": "Opt-in prior of the fill-finish activation lag for capacity reserved in advance (simulation/fixtures/fill_finish_reservation.json), used only when a run sets --fill-finish-activation-lag. Rationale and published source: docs/literature-priors.md section 4 (National Audit Office (2020), HC 1071, pp. 28 and 30). Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
+      "calibration": "uncalibrated",
+      "calibration_reference": null,
+      "value_sha256": "be538c66e775e3b1e1bb0bbf54562de2de16d46ea322d1d902cf0070fa2c5b7c"
+    },
+    {
       "id": "graph.reference_100d_sampled.analytical_release.dependencies",
       "kind": "activity_graph",
       "source": "Illustrative 100-day reference activity graph (design worked example). Planning assumption, not a programme estimate.",
