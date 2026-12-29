@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Add an opt-in activation lag for fill-finish capacity reserved in advance
+  (`FillFinishReservation.activation_lag` in `simulation/twin/des.py`; arm
+  field `fill_finish_activation_lag`; `run_mc.py --fill-finish-activation-lag`).
+  Reserved nodes, once bound, wait a lag drawn from the registered prior
+  `simulation/fixtures/fill_finish_reservation.json` (triangular 7/30/60 days,
+  the suggestion of `docs/literature-priors.md` section 4; one new
+  `uncalibrated` entry, `fill_finish_reservation.activation_lag_days`). The
+  lag is applied once per node before its first fill, on the same clock as
+  the acquisition lead time. Without a reserved share every node is treated
+  as reserved, so the lag then applies to every fill-finish node. When the
+  lag delays the first fill, the static critical path includes
+  `fill_finish_activation`. `compare_fill_finish_reservation.py` adds 100%
+  and 50% reserved with the lag on (seed 7, 224 replicates): with every node
+  reserved the first-GMP-lot p50 moves from 79.441 / 78.14 / 78.66 to
+  111.23 / 111.422 / 110.517 days and the share within 100 days to
+  0.2108 / 0.2533 / 0.2438; with half reserved, 119.654 / 113.488 / 114.065
+  days. Evidence: National Audit Office (2020), HC 1071, pp. 28 and 30.
+  Off by default: default runs, `report.html` and published artefacts are
+  unchanged; default `report.json` differs only in the embedded register
+  digest, because the register gained an entry.
 - Docs: use tie-aware ranks in the cross-seed lever table in
   `docs/what-moves-the-answer.md` (#133): negotiation gating varies 5 to 8
   and review keyed to the pathway varies 8 to 10, with tied levers sharing

@@ -109,15 +109,20 @@ Critical-path activities from an ``ActivityGraph`` run over the clock:
   fill_finish_reservation.json``, triangular 30/60/150 days; see
   docs/literature-priors.md section 4), drawn once per node from
   ``fill_finish_lead_time:<node>`` and counted from when the node is first
-  bound (``clock="binding"``) or from Day 0 (``clock="arrival"``). The fill
-  step waits for it; follow-on lots come after the first fill, so they are
-  never delayed by it. Binding then prefers reserved nodes after attested
-  status. When that lead time delays the first fill, ``apply_fill_finish_acquisition``
-  adds the pseudo-activity ``fill_finish_acquisition`` for the static critical
-  path: in series after the fill's predecessors on the binding clock, or in
-  parallel from Day 0 on the arrival clock, so a lead time that finishes first
-  is absorbed by slack and is not on the chain. Without a reservation no draw,
-  event, ordering or critical-path activity is added.
+  bound (``clock="binding"``) or from Day 0 (``clock="arrival"``). A reserved
+  node is usable at once unless ``activation_lag`` is set: then it waits an
+  activation lag (same fixture, triangular 7/30/60 days) drawn once per node
+  from ``fill_finish_activation_lag:<node>``, on the same clock, before its
+  first fill. The fill step waits for either wait; follow-on lots come after
+  the first fill, so they are never delayed by it. Binding then prefers
+  reserved nodes after attested status. When a wait delays the first fill,
+  ``apply_fill_finish_acquisition`` adds a pseudo-activity for the static
+  critical path (``fill_finish_acquisition`` for an unreserved node,
+  ``fill_finish_activation`` for a reserved one): in series after the fill's
+  predecessors on the binding clock, or in parallel from Day 0 on the arrival
+  clock, so a wait that finishes first is absorbed by slack and is not on the
+  chain. Without a reservation no draw, event, ordering or critical-path
+  activity is added.
 - The run stops at the first event after ``until_day``.
 
 Weekly observations call the existing planner on the attested states over a
@@ -218,17 +223,21 @@ FILL_FINISH_LEAD_TIME_CLOCKS: Tuple[str, ...] = ("binding", "arrival")
 
 
 class FillFinishReservationConfig(_Strict):
-    """Registered prior of the opt-in fill-finish acquisition lead time (docs/literature-priors.md section 4).
+    """Registered priors of the opt-in fill-finish waits (docs/literature-priors.md section 4).
 
     ``acquisition_lead_time_days`` is how long fill-finish capacity that was not
     reserved in advance takes to become usable for a first fill. Read only when a
     run opts in (an arm's ``fill_finish_reserved_share``).
+    ``activation_lag_days`` is how long reserved fill-finish capacity takes to
+    switch on before its first fill. Read only when a run opts in (an arm's
+    ``fill_finish_activation_lag``).
     """
 
     schema_version: Literal[1] = 1
     synthetic_only: Literal[True] = True
     assumptions_note: str = Field(min_length=1)
     acquisition_lead_time_days: BaseDist
+    activation_lag_days: BaseDist
 
 
 def load_fill_finish_reservation_config(path: Path = DEFAULT_FF_RESERVATION_CONFIG) -> FillFinishReservationConfig:
@@ -236,19 +245,22 @@ def load_fill_finish_reservation_config(path: Path = DEFAULT_FF_RESERVATION_CONF
 
 
 class FillFinishReservation(_Strict):
-    """One run's reservation state: which fill-finish nodes are pre-reserved, and the lead time of the others.
+    """One run's reservation state: which fill-finish nodes are pre-reserved, and the waits of each kind.
 
-    A node in ``reserved_nodes`` behaves exactly as without the feature. Any other
-    fill-finish node, once bound, is usable only after a lead time drawn from
-    ``lead_time`` on the stream ``fill_finish_lead_time:<node>``. The clock starts
-    when the node is first bound (``binding``: the programme starts acquiring it
-    when its fill step is ready) or at Day 0 (``arrival``: acquisition of every
-    unreserved node started at the response's start).
+    A node in ``reserved_nodes`` is usable at once unless ``activation_lag`` is
+    set: then, once bound, it waits an activation lag drawn from
+    ``activation_lag`` on the stream ``fill_finish_activation_lag:<node>``. Any
+    other fill-finish node, once bound, is usable only after a lead time drawn
+    from ``lead_time`` on the stream ``fill_finish_lead_time:<node>``. The clock
+    starts when the node is first bound (``binding``: the programme starts the
+    wait when its fill step is ready) or at Day 0 (``arrival``: the wait of
+    every node that needs one started at the response's start).
     """
 
     reserved_nodes: List[str] = Field(default_factory=list)
     lead_time: BaseDist
     clock: FillFinishLeadTimeClock = "binding"
+    activation_lag: Optional[BaseDist] = None
 
 
 def reserved_fill_finish_nodes(nodes: Sequence[VirtualPartner], share: float, streams: RandomStreams) -> List[str]:
@@ -266,11 +278,17 @@ def reserved_fill_finish_nodes(nodes: Sequence[VirtualPartner], share: float, st
 
 
 FILL_FINISH_ACQUISITION = "fill_finish_acquisition"
+FILL_FINISH_ACTIVATION = "fill_finish_activation"
 
 
 def fill_finish_lead_stream(node_id: str) -> str:
     """Named stream of one fill-finish node's acquisition lead time. One draw per node."""
     return f"fill_finish_lead_time:{node_id}"
+
+
+def fill_finish_activation_stream(node_id: str) -> str:
+    """Named stream of one reserved fill-finish node's activation lag. One draw per node."""
+    return f"fill_finish_activation_lag:{node_id}"
 
 
 def fill_finish_activity_ids(graph: ActivityGraph, resources: Sequence[str]) -> List[str]:
@@ -281,12 +299,15 @@ def fill_finish_activity_ids(graph: ActivityGraph, resources: Sequence[str]) -> 
 
 
 def apply_fill_finish_acquisition(graph: ActivityGraph, state: ResourceState, lead_days: float,
-                                  clock: FillFinishLeadTimeClock, fill_ids: Sequence[str]) -> ActivityGraph:
-    """Graph plus a pseudo-activity for an unreserved node's acquisition wait, when that wait delays the fill.
+                                  clock: FillFinishLeadTimeClock, fill_ids: Sequence[str],
+                                  activity_id: str = FILL_FINISH_ACQUISITION) -> ActivityGraph:
+    """Graph plus a pseudo-activity for a fill-finish wait, when that wait delays the fill.
 
     The wait is time until fill-finish capacity can be used, so it is its own
-    activity ``fill_finish_acquisition``. The critical-path solver then names it
-    only when it is what the first fill waits on.
+    activity (``fill_finish_acquisition`` for an unreserved node's lead time,
+    ``fill_finish_activation`` for a reserved node's activation lag). The
+    critical-path solver then names it only when it is what the first fill
+    waits on.
 
     - ``binding``: the activity starts when the fill step's predecessors finish
       (acquisition begins once a lot is waiting). A positive lead time extends
@@ -319,26 +340,27 @@ def apply_fill_finish_acquisition(graph: ActivityGraph, state: ResourceState, le
             delayed.append(fid)
     if not delayed:
         return graph
-    return _graph_with_fill_finish_acquisition(graph, lead_days, clock, delayed)
+    return _graph_with_fill_finish_acquisition(graph, lead_days, clock, delayed, activity_id)
 
 
 def _graph_with_fill_finish_acquisition(graph: ActivityGraph, lead_days: float, clock: FillFinishLeadTimeClock,
-                                        fill_ids: Sequence[str]) -> ActivityGraph:
+                                        fill_ids: Sequence[str],
+                                        activity_id: str = FILL_FINISH_ACQUISITION) -> ActivityGraph:
     by_id = graph.by_id()
     # One pseudo-activity. The reference graphs have a single fill step; with
     # several, a binding-clock wait starts at the latest of their predecessors.
     preds = (sorted({d for fid in fill_ids for d in by_id[fid].depends_on}) if clock == "binding" else [])
     pseudo = Activity(
-        activity_id=FILL_FINISH_ACQUISITION,
+        activity_id=activity_id,
         duration_days=lead_days,
         depends_on=preds,
-        requires=[Requirement(any_of=[FILL_FINISH_ACQUISITION])],
+        requires=[Requirement(any_of=[activity_id])],
     )
     wanted = set(fill_ids)
     activities = []
     for activity in graph.activities:
         if activity.activity_id in wanted:
-            activity = activity.model_copy(update={"depends_on": [*activity.depends_on, FILL_FINISH_ACQUISITION]})
+            activity = activity.model_copy(update={"depends_on": [*activity.depends_on, activity_id]})
         activities.append(activity)
     activities.append(pseudo)
     return graph.model_copy(update={"activities": activities})
@@ -576,7 +598,7 @@ class _Run:
         # Opt-in fill-finish reservation; None keeps every code path and output as before.
         self.ff_reservation: Optional[FillFinishReservation] = fill_finish_reservation
         self.ff_reserved = set(fill_finish_reservation.reserved_nodes) if fill_finish_reservation else set()
-        self.ff_ready: Dict[str, float] = {}  # unreserved node -> day its acquired capacity becomes usable
+        self.ff_ready: Dict[str, float] = {}  # node -> day its fill-finish capacity becomes usable (opt-in wait)
         # Opt-in authorisation step (simulation/twin/authorisation.py); None adds no event.
         self.authorisation = authorisation
         self.dossier_activity = None
@@ -754,8 +776,26 @@ class _Run:
         return p.ff_node
 
     def acquire_fill_finish(self, p: _Programme, node_id: str, day) -> None:
-        """Opt-in: start the acquisition lead time of an unreserved fill-finish node (once per node)."""
-        if node_id in self.ff_reserved or node_id in self.ff_ready:
+        """Opt-in: start a fill-finish node's wait before its first fill (once per node).
+
+        An unreserved node waits an acquisition lead time. A reserved node waits
+        an activation lag when that prior is set; otherwise it is usable at once.
+        """
+        if node_id in self.ff_ready:
+            return
+        if node_id in self.ff_reserved:
+            if self.ff_reservation.activation_lag is None:
+                return
+            wait = self.ff_reservation.activation_lag.sample(
+                self.streams.stream(fill_finish_activation_stream(node_id)))
+            start = float(day) if self.ff_reservation.clock == "binding" else 0.0
+            ready = start + wait
+            self.ff_ready[node_id] = ready
+            self.log(day, "fill_finish_activation", node_id,
+                     f"{p.prefix}reserved: {wait:.2f} d activation lag from day {start:g}, "
+                     f"usable from day {ready:.2f}")
+            if ready > day:
+                self.push(ready, "fill_finish_ready", node=node_id)
             return
         lead = self.ff_reservation.lead_time.sample(self.streams.stream(fill_finish_lead_stream(node_id)))
         start = float(day) if self.ff_reservation.clock == "binding" else 0.0
@@ -929,7 +969,7 @@ class _Run:
                         setup_blocked.add(p.index)  # fill-finish node finishes another programme's lot first
                         continue
                     if self.ff_ready.get(node_id, day) > day:
-                        continue  # pending: unreserved capacity still in its acquisition lead time (opt-in)
+                        continue  # pending: fill-finish capacity still in its opt-in wait
                     if self.offline(node_id):
                         continue  # pending: the fill-finish node is truly down
                 duration = self.duration(p, activity, scale_node)
@@ -1179,7 +1219,7 @@ class _Run:
                 p.licensed = day
                 self.log(day, "site_licensure", p.prefix + p.site_node, "site approved for supply (simulated)")
             elif kind == "fill_finish_ready":
-                self.log(day, "fill_finish_ready", payload["node"], "acquired fill-finish capacity usable")
+                self.log(day, "fill_finish_ready", payload["node"], "fill-finish capacity usable")
             elif kind == "observation":
                 self.check_gaps(day)
                 self.observe(day)
@@ -1226,8 +1266,12 @@ class _Run:
                         reason = (f"waiting for fill-finish node {p.ff_node} (contention: running programme "
                                   f"P{self.lot_at_ff[p.ff_node] + 1}'s lot)")
                     elif self.ff_ready.get(p.ff_node, 0.0) > self.twin.until_day:
-                        reason = (f"waiting for fill-finish node {p.ff_node} (not pre-reserved: acquired capacity "
-                                  f"usable from day {self.ff_ready[p.ff_node]:.1f})")
+                        if p.ff_node in self.ff_reserved:
+                            reason = (f"waiting for fill-finish node {p.ff_node} (reserved: activation lag, "
+                                      f"capacity usable from day {self.ff_ready[p.ff_node]:.1f})")
+                        else:
+                            reason = (f"waiting for fill-finish node {p.ff_node} (not pre-reserved: acquired capacity "
+                                      f"usable from day {self.ff_ready[p.ff_node]:.1f})")
                     else:
                         reason = f"waiting for fill-finish node {p.ff_node} (offline)"
                 elif aid in self.gated and not self.sequence_released:
@@ -1338,7 +1382,8 @@ def simulate_response(
     empty leaves the run exactly as before. ``authorisation`` (an ``AuthorisationConfig``; opt-in)
     adds the ``days_to_authorisation`` milestone; None leaves the run exactly as before.
     ``fill_finish_reservation`` (opt-in) gives fill-finish nodes that are not pre-reserved an
-    acquisition lead time; None leaves the run exactly as before. ``site_licensure`` (a
+    acquisition lead time, and reserved nodes an activation lag when that prior is set; None
+    leaves the run exactly as before. ``site_licensure`` (a
     ``SiteLicensureConfig``; opt-in) adds ``days_to_site_licensure`` and ``days_to_first_supply_lot``;
     None leaves the run exactly as before.
     """
@@ -1379,7 +1424,7 @@ def simulate_programmes(
     follow-on lots also contend for their bound fill-finish node (one lot at a
     time per node) and waiting lots are ordered by ``allocation_policy``.
     ``fill_finish_reservation`` (opt-in) is as in ``simulate_response``; a
-    node's lead time runs once, whichever programme binds it first.
+    node's lead time or activation lag runs once, whichever programme binds it first.
     With one programme the result carries exactly the run ``simulate_response``
     gives, under every policy. ``authorisation`` (opt-in) adds each programme's
     ``days_to_authorisation`` milestone, with its own reference-review stream; ``site_licensure``

@@ -12,10 +12,11 @@ and 0.5 counting the lead time from Day 0 (``arrival``), a bracket for a
 response that starts acquiring fill-finish capacity at once. Unreserved nodes
 wait an acquisition lead time drawn from the registered prior
 ``simulation/fixtures/fill_finish_reservation.json`` (triangular 30/60/150
-days; docs/literature-priors.md section 4). Reservation and lead-time draws use
-their own named streams, so every run shares scenarios, federations and
-durations; the script checks that the replicates match and refuses to report
-otherwise.
+days; docs/literature-priors.md section 4). Two further rows turn on the
+opt-in activation lag for reserved nodes (triangular 7/30/60 days) at 100%
+and 50% reserved. Reservation, lead-time and activation-lag draws use their
+own named streams, so every run shares scenarios, federations and durations;
+the script checks that the replicates match and refuses to report otherwise.
 
 Per arm and variant it reports the first-GMP-lot p50/p90, the share within the
 100-day window, illustrative doses by day 100, the weighted share of
@@ -33,7 +34,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "packages/schemas")]
@@ -45,17 +46,29 @@ from simulation.register.check import load_register  # noqa: E402
 ARMS_DIR = ROOT / "simulation/fixtures/monte_carlo"
 DEFAULT_ARMS = (ARMS_DIR / "arm_4_nodes.json", ARMS_DIR / "arm_4_plus_20_nodes.json",
                 ARMS_DIR / "arm_4_plus_20_gated.json")
-# (label, reserved share, lead-time clock)
-VARIANTS: Tuple[Tuple[str, float, str], ...] = (
-    ("reserved 0%", 0.0, "binding"),
-    ("reserved 50%", 0.5, "binding"),
-    ("reserved 100%", 1.0, "binding"),
-    ("reserved 0%, clock Day 0", 0.0, "arrival"),
-    ("reserved 50%, clock Day 0", 0.5, "arrival"),
+# (label, reserved share, lead-time clock, activation lag)
+Variant = Union[Tuple[str, float, str], Tuple[str, float, str, bool]]
+VARIANTS: Tuple[Tuple[str, float, str, bool], ...] = (
+    ("reserved 0%", 0.0, "binding", False),
+    ("reserved 50%", 0.5, "binding", False),
+    ("reserved 100%", 1.0, "binding", False),
+    ("reserved 0%, clock Day 0", 0.0, "arrival", False),
+    ("reserved 50%, clock Day 0", 0.5, "arrival", False),
+    ("reserved 100%, activation lag", 1.0, "binding", True),
+    ("reserved 50%, activation lag", 0.5, "binding", True),
 )
-NOTICE = ("Synthetic, illustrative and uncalibrated. The default treats every fill-finish node as pre-reserved; the "
-          "variants make unreserved fill-finish capacity wait an acquisition lead time (an opt-in prior from grey "
-          "literature, docs/literature-priors.md). Not a forecast, not real capacity, authorizes nothing.")
+NOTICE = ("Synthetic, illustrative and uncalibrated. The default treats every fill-finish node as pre-reserved and "
+          "immediately usable; the variants make unreserved fill-finish capacity wait an acquisition lead time, and "
+          "the activation-lag rows make reserved capacity wait a switch-on lag (opt-in priors from grey literature, "
+          "docs/literature-priors.md). Not a forecast, not real capacity, authorizes nothing.")
+
+
+def _unpack(variant: Variant) -> Tuple[str, float, str, bool]:
+    if len(variant) == 3:
+        label, share, clock = variant
+        return label, share, clock, False
+    label, share, clock, lag = variant
+    return label, share, clock, lag
 
 
 def _fingerprint(arm_report: dict) -> List[list]:
@@ -88,15 +101,17 @@ def paired(base_report: dict, other_report: dict, primary: str) -> dict:
 
 def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Optional[Path] = None,
             sampling: str = "stratified",
-            variants: Sequence[Tuple[str, float, str]] = VARIANTS) -> dict:
+            variants: Sequence[Variant] = VARIANTS) -> dict:
     """Run the default and each reserved-share variant; return the deterministic comparison."""
     register = load_register(register_path) if register_path else None
     base, _ = run_experiment(arms, base_seed, n, sampling=sampling, register=register)
     replicates = base["config"]["replicates_run"]
     reports: Dict[str, dict] = {}
-    for label, share, clock in variants:
-        opted = [ArmConfig.model_validate(dict(a.model_dump(), fill_finish_reserved_share=share,
-                                               fill_finish_lead_time_clock=clock)) for a in arms]
+    unpacked = [_unpack(v) for v in variants]
+    for label, share, clock, lag in unpacked:
+        update = dict(fill_finish_reserved_share=share, fill_finish_lead_time_clock=clock,
+                      fill_finish_activation_lag=lag)
+        opted = [ArmConfig.model_validate(dict(a.model_dump(), **update)) for a in arms]
         reports[label] = run_experiment(opted, base_seed, replicates, sampling=sampling, early_stop=False,
                                         register=register)[0]
     for label, report in reports.items():  # common random numbers: the same scenarios in the same order
@@ -109,11 +124,11 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
     for i, arm in enumerate(arms):
         b_report = base["arms"][i]
         entry = {"default": summarise(b_report, primary)}
-        for label, _, _ in variants:
+        for label, _, _, _ in unpacked:
             o_report = reports[label]["arms"][i]
             entry[label] = dict(summarise(o_report, primary), versus_default=paired(b_report, o_report, primary))
         results[arm.name] = entry
-    first = reports[variants[0][0]]["config"]
+    first = reports[unpacked[0][0]]["config"]
     return {
         "label": metrics.LABEL,
         "provenance": "simulated",
@@ -126,12 +141,15 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
             "horizon_day": cfg["twin"]["until_day"], "register_sha256": base["register"].get("sha256"),
             "common_random_numbers": True,
             "fill_finish_reservation": first["fill_finish_reservation"],
-            "variants": [{"label": label, "fill_finish_reserved_share": share, "fill_finish_lead_time_clock": clock}
-                         for label, share, clock in variants],
+            "variants": [{"label": label, "fill_finish_reserved_share": share, "fill_finish_lead_time_clock": clock,
+                          "fill_finish_activation_lag": lag}
+                         for label, share, clock, lag in unpacked],
             "variant_definition": ("each fill-finish node pre-reserved independently with the variant's share; an "
                                    "unreserved bound node is usable only after its sampled acquisition lead time, "
-                                   "counted from binding (the fill step being ready) or from Day 0; paired "
-                                   "differences are other minus default"),
+                                   "counted from binding (the fill step being ready) or from Day 0; a reserved "
+                                   "bound node is usable at once unless the activation lag is on, in which case it "
+                                   "waits its sampled activation lag on the same clock; paired differences are "
+                                   "other minus default"),
         },
         "confidence": base["confidence"],
         "results": results,

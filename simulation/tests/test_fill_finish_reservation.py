@@ -1,4 +1,7 @@
-"""Opt-in fill-finish reservation: unreserved capacity waits an acquisition lead time before its first fill."""
+"""Opt-in fill-finish reservation: unreserved capacity waits an acquisition lead time before its first fill.
+
+Reserved capacity is usable at once unless the opt-in activation lag is on.
+"""
 
 import sys
 from pathlib import Path
@@ -20,6 +23,7 @@ from simulation.twin.des import (  # noqa: E402
     FILL_FINISH_ACQUISITION,
     FillFinishReservation,
     apply_fill_finish_acquisition,
+    fill_finish_activation_stream,
     fill_finish_activity_ids,
     fill_finish_lead_stream,
     load_fill_finish_reservation_config,
@@ -78,14 +82,22 @@ def lead(node_id, dist=None):
     return dist.sample(RandomStreams(SEED).stream(fill_finish_lead_stream(node_id)))
 
 
-def reservation(reserved=(), clock="binding", dist=None):
+def lag(node_id, dist=None):
+    """The activation lag the run draws for reserved ``node_id`` (its own named stream)."""
+    dist = dist or load_fill_finish_reservation_config().activation_lag_days
+    return dist.sample(RandomStreams(SEED).stream(fill_finish_activation_stream(node_id)))
+
+
+def reservation(reserved=(), clock="binding", dist=None, activation_lag=None):
     return FillFinishReservation(reserved_nodes=list(reserved), clock=clock,
-                                 lead_time=dist or load_fill_finish_reservation_config().acquisition_lead_time_days)
+                                 lead_time=dist or load_fill_finish_reservation_config().acquisition_lead_time_days,
+                                 activation_lag=activation_lag)
 
 
 def test_fixture_is_the_documented_prior():
     cfg = load_fill_finish_reservation_config()
     assert cfg.acquisition_lead_time_days == Triangular(low=30, mode=60, high=150)
+    assert cfg.activation_lag_days == Triangular(low=7, mode=30, high=60)
     assert "docs/literature-priors.md" in cfg.assumptions_note
 
 
@@ -171,9 +183,13 @@ def test_register_covers_the_new_parameter():
 
     params = default_parameters()
     pid = "fill_finish_reservation.acquisition_lead_time_days"
+    lag_pid = "fill_finish_reservation.activation_lag_days"
     assert params[pid].kind == "fill_finish_reservation"
+    assert params[lag_pid].kind == "fill_finish_reservation"
     entry = load_register().by_id()[pid]
+    lag_entry = load_register().by_id()[lag_pid]
     assert entry.calibration == "uncalibrated" and "docs/literature-priors.md" in entry.source
+    assert lag_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in lag_entry.source
     assert check(load_register(), params).ok
 
 
@@ -198,7 +214,7 @@ def test_monte_carlo_opt_in_is_recorded_deterministic_and_off_by_default():
     arm = r1["arms"][0]
     assert arm["fill_finish_reserved_share"] == 0.0 and arm["fill_finish_lead_time_clock"] == "binding"
     assert r1["config"]["fill_finish_reservation"]["acquisition_lead_time_days"]["mode"] == 60
-    assert r1["register"]["parameters_used"] == r_off["register"]["parameters_used"] + 1
+    assert r1["register"]["parameters_used"] == r_off["register"]["parameters_used"] + 2
     assert arm["metrics"]["fill_finish_reservation"]["share_bound_node_reserved"] == 0.0
     later = sum(1 for a, b in zip(r1["arms"][0]["replicates"], r_off["arms"][0]["replicates"])
                 if a["milestones"]["days_to_first_gmp_lot"] != b["milestones"]["days_to_first_gmp_lot"])
@@ -339,3 +355,111 @@ def test_critical_path_figures_match_when_reservation_is_off_or_complete():
         full_metrics["spof_frequency"]["baseline_not_attributable_share"]
     assert b"fill_finish_acquisition" not in report_bytes(off)
     assert b"fill_finish_acquisition" not in report_bytes(reserved)
+
+
+def test_activation_lag_off_leaves_a_reserved_node_unchanged(twin):
+    nodes, draws, scenario, cmos = world()
+    off = single(nodes, draws, scenario, twin)
+    reserved = single(nodes, draws, scenario, twin, reservation(cmos))
+    assert reserved.model_dump_json() == off.model_dump_json()
+    from simulation.monte_carlo.run_mc import ArmConfig, load_arm, report_bytes, run_experiment
+
+    base = load_arm(ARMS / "arm_4_nodes.json")
+    assert base.fill_finish_activation_lag is False
+    r_off, _ = run_experiment([base], base_seed=SEED, n=14)
+    assert "fill_finish_activation_lag" not in report_bytes(r_off).decode("utf-8")
+    full = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0,
+                                         fill_finish_activation_lag=False))
+    r_full, _ = run_experiment([full], base_seed=SEED, n=14, early_stop=False)
+    r_off_all, _ = run_experiment([base], base_seed=SEED, n=14, early_stop=False)
+    assert [r["milestones"] for r in r_full["arms"][0]["replicates"]] == \
+        [r["milestones"] for r in r_off_all["arms"][0]["replicates"]]
+
+
+def test_reserved_node_first_fill_moves_by_exactly_the_sampled_lag(twin):
+    nodes, draws, scenario, (cmo,) = world()
+    lag_dist = load_fill_finish_reservation_config().activation_lag_days
+    off = single(nodes, draws, scenario, twin, reservation([cmo]))
+    on = single(nodes, draws, scenario, twin, reservation([cmo], activation_lag=lag_dist))
+    wait = lag(cmo)
+    assert 7 <= wait <= 60
+    assert on.fill_finish_node == cmo
+    assert on.activities[FILL].start_day == pytest.approx(off.activities[FILL].start_day + wait)
+    assert on.milestones["days_to_first_gmp_lot"] == pytest.approx(67.0 + wait)
+    for aid, record in off.activities.items():
+        if record.finish_day is not None and record.finish_day <= 61.0:
+            assert on.activities[aid].finish_day == record.finish_day
+    gaps = [b.release_day - a.release_day for a, b in zip(on.lots, on.lots[1:])]
+    assert gaps == pytest.approx([b.release_day - a.release_day for a, b in zip(off.lots, off.lots[1:])][:len(gaps)])
+    kinds = [e.type for e in on.events]
+    assert "fill_finish_activation" in kinds and "fill_finish_ready" in kinds
+    assert "fill_finish_acquisition" not in kinds
+
+
+def test_activation_lag_runs_once_across_programmes(twin):
+    nodes, draws, scenario, (cmo,) = world()
+    lag_dist = load_fill_finish_reservation_config().activation_lag_days
+    run = simulate_programmes(scenario, nodes, draws, load_graph(twin.graph), twin, load_config(), RandomStreams(SEED),
+                              programmes=2, observe_planner=False,
+                              fill_finish_reservation=reservation([cmo], activation_lag=lag_dist))
+    p1, p2 = run.programmes
+    assert p1.fill_finish_node == p2.fill_finish_node == cmo
+    assert p1.milestones["days_to_first_gmp_lot"] == pytest.approx(67.0 + lag(cmo))
+    assert sum(1 for e in run.events if e.type == "fill_finish_activation") == 1
+
+
+def test_unreserved_node_still_waits_the_acquisition_lead_time_when_lag_is_on(twin):
+    nodes, draws, scenario, (cmo,) = world()
+    lag_dist = load_fill_finish_reservation_config().activation_lag_days
+    off = single(nodes, draws, scenario, twin)
+    on = single(nodes, draws, scenario, twin, reservation(activation_lag=lag_dist))
+    wait = lead(cmo)
+    assert on.activities[FILL].start_day == pytest.approx(off.activities[FILL].start_day + wait)
+    assert "fill_finish_acquisition" in [e.type for e in on.events]
+    assert "fill_finish_activation" not in [e.type for e in on.events]
+
+
+def test_activation_lag_beyond_the_horizon_is_named_in_a_blocker(twin):
+    nodes, draws, scenario, (cmo,) = world()
+    far = Triangular(low=200, mode=250, high=300)
+    on = single(nodes, draws, scenario, twin, reservation([cmo], activation_lag=far))
+    assert on.milestones["days_to_first_gmp_lot"] is None and not on.lots
+    assert any(f"waiting for fill-finish node {cmo} (reserved: activation lag" in b for b in on.blockers)
+
+
+def test_monte_carlo_activation_lag_is_recorded_and_off_by_default():
+    from simulation.monte_carlo.run_mc import ArmConfig, load_arm, report_bytes, run_experiment
+
+    base = load_arm(ARMS / "arm_4_nodes.json")
+    assert base.fill_finish_activation_lag is False
+    lagged = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0,
+                                           fill_finish_activation_lag=True))
+    r1, _ = run_experiment([lagged], base_seed=SEED, n=14)
+    r2, _ = run_experiment([lagged], base_seed=SEED, n=14)
+    assert report_bytes(r1) == report_bytes(r2)
+    arm = r1["arms"][0]
+    assert arm["fill_finish_activation_lag"] is True
+    assert r1["config"]["fill_finish_reservation"]["activation_lag_days"]["mode"] == 30
+    r_off, _ = run_experiment([base], base_seed=SEED, n=14)
+    later = sum(1 for a, b in zip(r1["arms"][0]["replicates"], r_off["arms"][0]["replicates"])
+                if a["milestones"]["days_to_first_gmp_lot"] != b["milestones"]["days_to_first_gmp_lot"])
+    assert later > 0
+
+
+def test_comparison_includes_activation_lag_rows():
+    from simulation.monte_carlo.compare_fill_finish_reservation import compare, comparison_bytes, render_markdown
+    from simulation.monte_carlo.run_mc import load_arm
+
+    arms = [load_arm(ARMS / "arm_4_nodes.json")]
+    variants = (("reserved 100%", 1.0, "binding", False),
+                ("reserved 100%, activation lag", 1.0, "binding", True),
+                ("reserved 50%, activation lag", 0.5, "binding", True))
+    a = compare(arms, 5, 14, variants=variants)
+    b = compare(arms, 5, 14, variants=variants)
+    assert comparison_bytes(a) == comparison_bytes(b)
+    res = a["results"]["4 nodes"]
+    assert res["reserved 100%"]["versus_default"]["first_lot_mean_difference_days"] == 0
+    assert res["reserved 100%, activation lag"]["versus_default"]["first_lot_mean_difference_days"] > 0
+    table = render_markdown(a)
+    assert "| 4 nodes | reserved 100%, activation lag |" in table
+    assert "| 4 nodes | reserved 50%, activation lag |" in table
