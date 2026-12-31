@@ -369,8 +369,9 @@ results exchanged instead of proprietary source documents.
   (registered default 0, `fill_finish_reservation.reserved_backups`,
   uncalibrated). The spare reservations are counted, not priced (option D,
   #163): backup rows report `spare_reservations_held` (= N) and mean
-  `spare_reserved_node_days_unused` from binding to the first fill (or the
-  horizon), with the row-label suffix "(what-if; independent failures;
+  `spare_reserved_node_days_unused` from day 0 (reserved capacity is held
+  from the start of the run) to the first fill (or the horizon), with the
+  row-label suffix "(what-if; independent failures;
   spare-reservation cost not modelled)" from one label function in the
   compare script; no cost of holding them is modelled, and a
   backup is only available where another reserved node is eligible and not

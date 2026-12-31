@@ -698,6 +698,7 @@ def test_monte_carlo_reserved_backups_are_recorded_deterministic_and_mitigate():
     assert backed_metrics["spare_reservations_held"] == 2
     assert backed_metrics["spare_reserved_node_days_unused"] >= 0
     assert "not modelled" in backed_metrics["spare_cost_definition"]
+    assert "from day 0" in backed_metrics["spare_cost_definition"]  # held from the start, not binding
     assert "spare_reservations_held" not in r_plain["arms"][0]["metrics"]["fill_finish_reservation"]
     assert all(row["fill_finish_reservation"]["spare_reservations_held"] == 2
                for row in r1["arms"][0]["replicates"])

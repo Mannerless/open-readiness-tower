@@ -27,8 +27,9 @@ bound reserved node fails, that many other reserved nodes are tried first,
 each with its own failure draw, before the acquisition lead time. The spare
 reservations are counted, not priced (option D, #163): each backup row
 reports ``spare_reservations_held`` (= N) and the mean
-``spare_reserved_node_days_unused`` from binding to the first fill (or the
-horizon), and its label states that the spare-reservation cost is not
+``spare_reserved_node_days_unused`` from day 0 (reserved capacity is held
+from the start of the run) to the first fill (or the horizon), and its
+label states that the spare-reservation cost is not
 modelled and that failures are assumed independent. Reservation, lead-time, activation-lag and failure draws use their
 own named streams, so every run shares scenarios, federations and durations;
 the script checks that the replicates match and refuses to report otherwise.
@@ -207,7 +208,8 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
                                    "many other reserved nodes are tried first, each with its own failure draw, "
                                    "before the lead time (failures assumed independent; the spare reservations "
                                    "are counted as spare_reservations_held and mean "
-                                   "spare_reserved_node_days_unused from binding to the first fill or the horizon, "
+                                   "spare_reserved_node_days_unused from day 0 (held from the start of the run) "
+                                   "to the first fill or the horizon, "
                                    "never priced, and their cost is not modelled); "
                                    "paired differences are other minus default"),
         },

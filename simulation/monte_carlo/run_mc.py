@@ -145,8 +145,9 @@ Design choices:
   counted, not priced (option D, #163): backup arms report
   ``spare_reservations_held`` (= N) and ``spare_reserved_node_days_unused``
   (mean per replicate of days held spare nodes were reserved but not used
-  for a fill, counted from binding to the programme's first fill, or the
-  horizon if there is none); their cost is not modelled and nothing new is
+  for a fill, counted from day 0 -- reserved capacity is reserved in
+  advance, so it is held from the start of the run -- to the programme's
+  first fill, or the horizon if there is none); their cost is not modelled and nothing new is
   registered. At N = 0 nothing is drawn or added, so reports keep bytes.
 - Site-licensure step (opt-in: an arm's ``site_licensure_step``, or
   ``--site-licensure-step`` for every arm): the network model adds
@@ -606,15 +607,14 @@ def spare_reservation_counts(timeline, fill_ids: Sequence[str], backups: int) ->
 
     ``spare_reservations_held`` is N, the backup reservations held per
     programme. ``spare_reserved_node_days_unused`` counts, for each held spare
-    not used for a fill, the days from fill-finish binding to the programme's
-    first fill (the first fill-finish activity's start), or to the horizon
-    when there is no fill. A spare that activated as the backup and took the
-    first fill is used, so it contributes nothing; a spare that activated but
-    never filled, and spares never tried, count for the whole span. With no
-    binding there is no span to count.
+    not used for a fill, the days from day 0 to the programme's first fill
+    (the first fill-finish activity's start), or to the horizon when there
+    is no fill: reserved capacity is reserved in advance, so it is held from
+    the start of the run, not from binding (which happens only when the fill
+    step is ready). A spare that activated as the backup and took the first
+    fill is used, so it contributes nothing; a spare that activated but
+    never filled, and spares never tried, count for the whole span.
     """
-    binding = next((e.day for e in timeline.events if e.type == "fill_finish_binding"
-                    and not e.detail.startswith("P")), None)
     starts = [timeline.activities[a].start_day for a in fill_ids
               if a in timeline.activities and timeline.activities[a].start_day is not None]
     first_fill = min(starts) if starts else None
@@ -622,7 +622,7 @@ def spare_reservation_counts(timeline, fill_ids: Sequence[str], backups: int) ->
         e.type == "fill_finish_backup" and not e.detail.startswith("P")
         for e in timeline.events) else 0
     end = first_fill if first_fill is not None else float(timeline.until_day)
-    span = max(0.0, end - binding) if binding is not None else 0.0
+    span = max(0.0, end)  # from day 0: the spares are held from the start of the run
     return {"spare_reservations_held": backups,
             "spare_reserved_node_days_unused": metrics.rnd(max(0, backups - used) * span)}
 
@@ -775,7 +775,8 @@ def summarise_arm(rows: Sequence[dict], weights: Sequence[float], horizon: int, 
                 "physical count only, never priced (option D): spare_reservations_held is the number of backup "
                 "reservations held per programme (= N); spare_reserved_node_days_unused is the weighted mean, "
                 "per replicate, of days held spare nodes were reserved but not used for a fill, counted from "
-                "binding to the programme's first fill (or the horizon if there is none). The cost of holding "
+                "day 0 (reserved capacity is held from the start of the run) to the programme's first fill "
+                "(or the horizon if there is none). The cost of holding "
                 "the spare reservations is not modelled")
     if rows and "programmes" in rows[0]:  # several programmes; absent otherwise, so old reports keep their bytes
         out["programmes"] = summarise_programmes(rows, weights, horizon, window, milestones, allocation_policy)

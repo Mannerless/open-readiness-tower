@@ -15,8 +15,9 @@
   entry); it is a scenario lever stacked on the failure what-if and assumes
   independent per-node failures. The spare reservations are counted, not
   priced (option D, #163): backup rows report `spare_reservations_held`
-  (= N) and mean `spare_reserved_node_days_unused` from binding to the
-  first fill (or the horizon), every backup row label carries the suffix
+  (= N) and mean `spare_reserved_node_days_unused` from day 0 (reserved
+  capacity is held from the start of the run) to the first fill (or the
+  horizon), every backup row label carries the suffix
   "(what-if; independent failures; spare-reservation cost not modelled)"
   from one label function in `compare_fill_finish_reservation.py`, and no
   cost of holding the spare reservations is modelled
