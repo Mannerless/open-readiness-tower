@@ -692,6 +692,17 @@ def test_monte_carlo_reserved_backups_are_recorded_deterministic_and_mitigate():
     assert r1["arms"][0]["fill_finish_reserved_backups"] == 2
     assert "fill_finish_reserved_backups" not in r_plain["arms"][0]
     assert r1["config"]["fill_finish_reservation"]["reserved_backups"] == 0
+    # Option D (#163): the spare reservations are counted, not priced, and
+    # nothing new is registered. Absent at N = 0, so those reports keep bytes.
+    backed_metrics = r1["arms"][0]["metrics"]["fill_finish_reservation"]
+    assert backed_metrics["spare_reservations_held"] == 2
+    assert backed_metrics["spare_reserved_node_days_unused"] >= 0
+    assert "not modelled" in backed_metrics["spare_cost_definition"]
+    assert "spare_reservations_held" not in r_plain["arms"][0]["metrics"]["fill_finish_reservation"]
+    assert all(row["fill_finish_reservation"]["spare_reservations_held"] == 2
+               for row in r1["arms"][0]["replicates"])
+    assert all("spare_reservations_held" not in row["fill_finish_reservation"]
+               for row in r_plain["arms"][0]["replicates"])
     failed_plain = r_plain["arms"][0]["metrics"]["fill_finish_reservation"][
         "share_bound_node_failed_activation"]
     failed_backed = r1["arms"][0]["metrics"]["fill_finish_reservation"][
@@ -707,13 +718,14 @@ def test_monte_carlo_reserved_backups_are_recorded_deterministic_and_mitigate():
 
 
 def test_comparison_includes_the_reserved_backup_sweep():
-    from simulation.monte_carlo.compare_fill_finish_reservation import compare, comparison_bytes, render_markdown
+    from simulation.monte_carlo.compare_fill_finish_reservation import (BACKUP_ROW_SUFFIX, compare,
+                                                                        comparison_bytes, render_markdown, row_label)
     from simulation.monte_carlo.run_mc import load_arm
 
     arms = [load_arm(ARMS / "arm_4_nodes.json")]
     variants = (("reserved 100%, failure P=0.25 (what-if)", 1.0, "binding", False, 0.25, 0),
-                ("reserved 100%, failure P=0.25, backups 1 (what-if)", 1.0, "binding", False, 0.25, 1),
-                ("reserved 100%, failure P=0.25, backups 2 (what-if)", 1.0, "binding", False, 0.25, 2))
+                (row_label(1.0, 0.25, 1), 1.0, "binding", False, 0.25, 1),
+                (row_label(1.0, 0.25, 2), 1.0, "binding", False, 0.25, 2))
     a = compare(arms, 5, 14, variants=variants)
     b = compare(arms, 5, 14, variants=variants)
     assert comparison_bytes(a) == comparison_bytes(b)
@@ -723,4 +735,27 @@ def test_comparison_includes_the_reserved_backup_sweep():
     failed = [res[label]["share_bound_node_failed_activation"] for label, *_ in variants]
     assert failed[0] >= failed[1] >= failed[2]
     assert [v["fill_finish_reserved_backups"] for v in a["config"]["variants"]] == [0, 1, 2]
-    assert "| 4 nodes | reserved 100%, failure P=0.25, backups 2 (what-if) |" in render_markdown(a)
+    assert row_label(1.0, 0.25, 2) == ("reserved 100%, failure P=0.25, backups 2 "
+                                       "(what-if; independent failures; spare-reservation cost not modelled)")
+    assert BACKUP_ROW_SUFFIX == "(what-if; independent failures; spare-reservation cost not modelled)"
+    for n in (1, 2):  # option D counts on every backup row, in JSON and table alike
+        row = res[row_label(1.0, 0.25, n)]
+        assert row["spare_reservations_held"] == n
+        assert row["spare_reserved_node_days_unused"] >= 0
+    assert "spare_reservations_held" not in res["reserved 100%, failure P=0.25 (what-if)"]
+    assert f"| 4 nodes | {row_label(1.0, 0.25, 2)} |" in render_markdown(a)
+
+
+def test_section_4_backup_rows_carry_the_exact_suffix():
+    """Every backup row in docs/literature-priors.md section 4 ends its label
+    with the exact suffix the one label function produces (#163)."""
+    from simulation.monte_carlo.compare_fill_finish_reservation import BACKUP_ROW_SUFFIX, row_label
+
+    text = (ROOT / "docs/literature-priors.md").read_text(encoding="utf-8")
+    section = text.split("## 4. Fill-finish lead time", 1)[1].split("\n## 5.", 1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("|") and ", backups " in line]
+    assert len(rows) == 12  # 3 arms x P = 0.1/0.25 x 1/2 backups
+    for line in rows:
+        label = line.split("|")[2].strip()
+        assert label.endswith(BACKUP_ROW_SUFFIX), label
+        assert label in {row_label(1.0, p, n) for p in (0.1, 0.25) for n in (1, 2)}, label

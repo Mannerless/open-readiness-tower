@@ -141,8 +141,13 @@ Design choices:
   (and activation lag when that lever is on); the programme rebinds to the
   first that activates, and only when every backup also fails, or none is
   available, does it wait the acquisition lead time. A mitigation lever for
-  the failure what-if, not a measured quantity; it models no cost of holding
-  the extra reservations. At N = 0 nothing is drawn or added.
+  the failure what-if, not a measured quantity. The spare reservations are
+  counted, not priced (option D, #163): backup arms report
+  ``spare_reservations_held`` (= N) and ``spare_reserved_node_days_unused``
+  (mean per replicate of days held spare nodes were reserved but not used
+  for a fill, counted from binding to the programme's first fill, or the
+  horizon if there is none); their cost is not modelled and nothing new is
+  registered. At N = 0 nothing is drawn or added, so reports keep bytes.
 - Site-licensure step (opt-in: an arm's ``site_licensure_step``, or
   ``--site-licensure-step`` for every arm): the network model adds
   ``days_to_site_licensure`` (approval of the bound site, a sampled time after
@@ -587,25 +592,57 @@ def run_replicate(arm: ArmConfig, replicate: int, ctx: dict, stratum: Optional[d
     if reservation is not None:  # only when opted in, so default reports keep their bytes
         row["fill_finish_reservation"] = fill_finish_reservation_row(
             site_nodes, reservation, timeline.fill_finish_node,
-            bound_failed=bound_failed if reservation.reserved_failure_probability > 0 else None)
+            bound_failed=bound_failed if reservation.reserved_failure_probability > 0 else None,
+            spare=spare_reservation_counts(timeline, fill_ids, reservation.reserved_backups)
+            if reservation.reserved_backups else None)
     if network is not None:  # only with several programmes, so single-programme reports keep their bytes
         row["programmes"] = [programme_row(network, prog.programme, milestones, ctx["window_days"])
                              for prog in network.programmes]
     return row, elapsed
 
 
+def spare_reservation_counts(timeline, fill_ids: Sequence[str], backups: int) -> dict:
+    """Physical spare-reservation count for one replicate (option D, #163); never priced.
+
+    ``spare_reservations_held`` is N, the backup reservations held per
+    programme. ``spare_reserved_node_days_unused`` counts, for each held spare
+    not used for a fill, the days from fill-finish binding to the programme's
+    first fill (the first fill-finish activity's start), or to the horizon
+    when there is no fill. A spare that activated as the backup and took the
+    first fill is used, so it contributes nothing; a spare that activated but
+    never filled, and spares never tried, count for the whole span. With no
+    binding there is no span to count.
+    """
+    binding = next((e.day for e in timeline.events if e.type == "fill_finish_binding"
+                    and not e.detail.startswith("P")), None)
+    starts = [timeline.activities[a].start_day for a in fill_ids
+              if a in timeline.activities and timeline.activities[a].start_day is not None]
+    first_fill = min(starts) if starts else None
+    used = 1 if first_fill is not None and any(
+        e.type == "fill_finish_backup" and not e.detail.startswith("P")
+        for e in timeline.events) else 0
+    end = first_fill if first_fill is not None else float(timeline.until_day)
+    span = max(0.0, end - binding) if binding is not None else 0.0
+    return {"spare_reservations_held": backups,
+            "spare_reserved_node_days_unused": metrics.rnd(max(0, backups - used) * span)}
+
+
 def fill_finish_reservation_row(nodes: Sequence[VirtualPartner], reservation: FillFinishReservation,
-                                bound: Optional[str], bound_failed: Optional[bool] = None) -> dict:
+                                bound: Optional[str], bound_failed: Optional[bool] = None,
+                                spare: Optional[dict] = None) -> dict:
     """Per-replicate reservation record: fill-finish nodes eligible and reserved, and whether programme 1's was.
 
     ``bound_node_failed_activation`` is written only when the failure lever is
-    on, so reports at P = 0 keep their bytes.
+    on, so reports at P = 0 keep their bytes. The spare-reservation counts
+    are written only when backups are on, so reports at N = 0 keep theirs.
     """
     row = {"eligible_nodes": sum(1 for n in nodes if n.capacity.fill_finish_capacity_per_day),
            "reserved_nodes": len(reservation.reserved_nodes),
            "bound_node_reserved": None if bound is None else bound in reservation.reserved_nodes}
     if bound_failed is not None:
         row["bound_node_failed_activation"] = None if bound is None else bound_failed
+    if spare is not None:
+        row.update(spare)
     return row
 
 
@@ -729,6 +766,17 @@ def summarise_arm(rows: Sequence[dict], weights: Sequence[float], horizon: int, 
             out["fill_finish_reservation"]["share_bound_node_failed_activation"] = (
                 metrics.rnd(math.fsum(w for r, w in failed if r["bound_node_failed_activation"]) / failed_total, 4)
                 if failed_total else None)
+        if res and "spare_reservations_held" in res[0]:  # backups on only; N = 0 keeps its bytes
+            total_w = math.fsum(weights)
+            out["fill_finish_reservation"]["spare_reservations_held"] = res[0]["spare_reservations_held"]
+            out["fill_finish_reservation"]["spare_reserved_node_days_unused"] = metrics.rnd(
+                math.fsum(w * r["spare_reserved_node_days_unused"] for r, w in zip(res, weights)) / total_w, 4)
+            out["fill_finish_reservation"]["spare_cost_definition"] = (
+                "physical count only, never priced (option D): spare_reservations_held is the number of backup "
+                "reservations held per programme (= N); spare_reserved_node_days_unused is the weighted mean, "
+                "per replicate, of days held spare nodes were reserved but not used for a fill, counted from "
+                "binding to the programme's first fill (or the horizon if there is none). The cost of holding "
+                "the spare reservations is not modelled")
     if rows and "programmes" in rows[0]:  # several programmes; absent otherwise, so old reports keep their bytes
         out["programmes"] = summarise_programmes(rows, weights, horizon, window, milestones, allocation_policy)
         if "definition" in out["doses_by_day_100"]:
@@ -1418,9 +1466,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--fill-finish-reserved-backups", type=int, metavar="N",
                         help="opt-in mitigation: with --fill-finish-reserved-failure P, run every arm trying "
                              "up to N other reserved fill-finish nodes when the bound one fails to activate, "
-                             "before waiting the acquisition lead time; models no cost of the extra "
-                             "reservations (docs/literature-priors.md section 4); default: each arm's own "
-                             "setting (no backup)")
+                             "before waiting the acquisition lead time; spare reservations are counted "
+                             "(held, and unused node-days), not priced, and their cost is not modelled "
+                             "(docs/literature-priors.md section 4); default: each arm's own setting (no backup)")
     parser.add_argument("--fill-finish-activation-lag", action="store_true",
                         help="opt-in: reserved fill-finish nodes wait an activation lag before their first fill "
                              "(simulation/fixtures/fill_finish_reservation.json; docs/literature-priors.md); "

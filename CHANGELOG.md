@@ -12,9 +12,15 @@
   first that activates, and only when every backup also fails, or none is
   available, does it wait the acquisition lead time. The registered default
   is 0 (`fill_finish_reservation.reserved_backups`, one new `uncalibrated`
-  entry); it is a scenario lever stacked on the failure what-if, assumes
-  independent per-node failures, and models no cost of holding the spare
-  reservations (`docs/literature-priors.md` section 4).
+  entry); it is a scenario lever stacked on the failure what-if and assumes
+  independent per-node failures. The spare reservations are counted, not
+  priced (option D, #163): backup rows report `spare_reservations_held`
+  (= N) and mean `spare_reserved_node_days_unused` from binding to the
+  first fill (or the horizon), every backup row label carries the suffix
+  "(what-if; independent failures; spare-reservation cost not modelled)"
+  from one label function in `compare_fill_finish_reservation.py`, and no
+  cost of holding the spare reservations is modelled
+  (`docs/literature-priors.md` section 4).
   `compare_fill_finish_reservation.py` also sweeps 1 and 2 backups at
   P = 0.1 and 0.25 (seed 7, 224 replicates): one backup cuts the mean
   first-lot slip from +5.6-5.8 to +0-0.5 days at P = 0.1 and from
@@ -42,7 +48,7 @@
   100-day share to 0.6195 / 0.6605 / 0.647. Off by default: default runs,
   `report.html` and published artefacts are unchanged; default `report.json`
   differs only in the embedded register digest, because the register gained
-  an entry. (#113)
+  an entry. Contributed by @Mannerless in #159 (#113), thank you.
 - Explain a pending authorisation in the horizon blockers (#106). With the
   opt-in authorisation step on and `days_to_authorisation` not reached by the
   horizon, the timeline's blockers gain one `authorisation:` line naming the

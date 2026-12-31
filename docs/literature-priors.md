@@ -325,9 +325,19 @@ default is 0 (`fill_finish_reservation.reserved_backups`, uncalibrated); a
 run sets its own N. This is a scenario lever stacked on a scenario lever,
 not a measured quantity: it answers "how much of the failure slippage
 would holding spare reservations recover, if failures were independent per
-node?", and it models no cost of holding the extra reservations, no
-correlation between nodes failing, and no capacity the backups take from
-other programmes beyond the existing binding contention. A backup is only
+node?". The spare reservations are counted, not priced (option D, #163):
+each backup row reports `spare_reservations_held` (the number of backup
+reservations held per programme, = N) and
+`spare_reserved_node_days_unused` (the mean, per replicate, of days held
+spare nodes were reserved but not used for a fill, counted from binding to
+the programme's first fill, or the horizon if there is none), and every
+backup row label carries the suffix "(what-if; independent failures;
+spare-reservation cost not modelled)", produced by one label function in
+`compare_fill_finish_reservation.py` for the table, the JSON and this
+section. No cost of holding the extra reservations is modelled, failures
+are assumed independent (correlated failures are a separate follow-up),
+and no capacity the backups take from other programmes is modelled beyond
+the existing binding contention (that is option B, a later issue). A backup is only
 available where another reserved node is eligible for the programme and
 not held by another programme, so at a low reserved share, or with a
 single reserved node, N can have nothing to try. At N = 0 nothing is drawn
@@ -364,61 +374,66 @@ those 224 replicates with common random numbers (reservation, lead-time,
 activation-lag and reserved-failure draws use their own streams). The
 failure rows are the what-if sweep P = 0, 0.1, 0.25 at 100% reserved, and
 the backup rows add 1 and 2 reserved backups at P = 0.1 and 0.25. "Bound node reserved" is the
-weighted share of replicates whose fill-finish node was pre-reserved.
+weighted share of replicates whose fill-finish node was pre-reserved. The
+last two columns are the option-D physical count on backup rows only:
+spare reservations held (= N) and mean spare node-days unused, counted
+from binding to the first fill (or the horizon); binding happens when the
+fill step is ready, so the counted span is short unless a wait delays the
+fill. The count is never priced.
 
-| Arm | Fill-finish capacity | First GMP lot p50 (d) | p90 (d) | Share within 100 d | Doses by day 100 p50 | Doses by day 100 mean | Bound node reserved | First lot vs default (mean d) |
-|---|---|---|---|---|---|---|---|---|
-| 4 nodes | default (all pre-reserved) | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | | |
-| 4 nodes | reserved 0% | 158.994 | beyond horizon | 0.0014 | 0 | 1.434 | 0 | +67.184 |
-| 4 nodes | reserved 50% | 86.821 | beyond horizon | 0.6152 | 2000 | 2962.03 | 0.7405 | +12.857 |
-| 4 nodes | reserved 100% | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | 0 |
-| 4 nodes | reserved 0%, clock Day 0 | 94.033 | 139.74 | 0.5555 | 1000 | 2462.63 | 0 | +15.799 |
-| 4 nodes | reserved 50%, clock Day 0 | 82.218 | 128.74 | 0.765 | 2000 | 3817.79 | 0.7405 | +3.989 |
-| 4 nodes | reserved 100%, activation lag | 111.23 | 154.392 | 0.2108 | 0 | 602.89 | 1 | +32.526 |
-| 4 nodes | reserved 50%, activation lag | 119.654 | beyond horizon | 0.155 | 0 | 481.359 | 0.7405 | +38.82 |
-| 4 nodes | reserved 100%, activation lag, clock Day 0 | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | +0.032 |
-| 4 nodes | reserved 50%, activation lag, clock Day 0 | 82.218 | 128.74 | 0.765 | 2000 | 3817.79 | 0.7405 | +3.989 |
-| 4 nodes | reserved 100%, failure P=0 (what-if) | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | 0 |
-| 4 nodes | reserved 100%, failure P=0.1 (what-if) | 82.218 | 176.167 | 0.7172 | 2000 | 3525.22 | 1 | +5.828 |
-| 4 nodes | reserved 100%, failure P=0.25 (what-if) | 85.645 | beyond horizon | 0.6195 | 2000 | 2980.26 | 1 | +12.275 |
-| 4 nodes | reserved 100%, failure P=0.1, backups 1 (what-if) | 79.618 | 124.641 | 0.819 | 3000 | 4274.12 | 1 | +0.519 |
-| 4 nodes | reserved 100%, failure P=0.1, backups 2 (what-if) | 79.618 | 124.641 | 0.819 | 3000 | 4274.12 | 1 | 0 |
-| 4 nodes | reserved 100%, failure P=0.25, backups 1 (what-if) | 79.797 | 138.983 | 0.7913 | 2000 | 4036.19 | 1 | +2.864 |
-| 4 nodes | reserved 100%, failure P=0.25, backups 2 (what-if) | 79.797 | 136.314 | 0.7946 | 2000 | 4049.33 | 1 | +2.032 |
-| 4 + 20 nodes | default (all pre-reserved) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | | |
-| 4 + 20 nodes | reserved 0% | 159.711 | beyond horizon | 0.0066 | 0 | 19.708 | 0 | +69.651 |
-| 4 + 20 nodes | reserved 50% | 81.242 | 134.028 | 0.7841 | 2000 | 3300.34 | 0.9132 | +5.168 |
-| 4 + 20 nodes | reserved 100% | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | 0 |
-| 4 + 20 nodes | reserved 0%, clock Day 0 | 94.639 | 134.028 | 0.5594 | 1000 | 2205.18 | 0 | +16.562 |
-| 4 + 20 nodes | reserved 50%, clock Day 0 | 80.222 | 112.611 | 0.8329 | 3000 | 3679.69 | 0.9132 | +1.917 |
-| 4 + 20 nodes | reserved 100%, activation lag | 111.422 | 140.475 | 0.2533 | 0 | 729.226 | 1 | +31.955 |
-| 4 + 20 nodes | reserved 50%, activation lag | 113.488 | 156.502 | 0.1993 | 0 | 531.179 | 0.9132 | +34.728 |
-| 4 + 20 nodes | reserved 100%, activation lag, clock Day 0 | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | +0.054 |
-| 4 + 20 nodes | reserved 50%, activation lag, clock Day 0 | 80.222 | 112.611 | 0.8329 | 3000 | 3679.69 | 0.9132 | +1.917 |
-| 4 + 20 nodes | reserved 100%, failure P=0 (what-if) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | 0 |
-| 4 + 20 nodes | reserved 100%, failure P=0.1 (what-if) | 82.151 | 148.988 | 0.7593 | 2000 | 3381.39 | 1 | +5.613 |
-| 4 + 20 nodes | reserved 100%, failure P=0.25 (what-if) | 87.019 | 170.44 | 0.6605 | 2000 | 2895.36 | 1 | +12.812 |
-| 4 + 20 nodes | reserved 100%, failure P=0.1, backups 1 (what-if) | 78.214 | 106.173 | 0.8588 | 3000 | 4077.86 | 1 | 0 |
-| 4 + 20 nodes | reserved 100%, failure P=0.1, backups 2 (what-if) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | 0 |
-| 4 + 20 nodes | reserved 100%, failure P=0.25, backups 1 (what-if) | 79.718 | 114.543 | 0.8297 | 3000 | 3865.01 | 1 | +2.402 |
-| 4 + 20 nodes | reserved 100%, failure P=0.25, backups 2 (what-if) | 78.891 | 112.611 | 0.841 | 3000 | 3892.31 | 1 | +1.911 |
-| 4 + 20 nodes, negotiation-gated | default (all pre-reserved) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | | |
-| 4 + 20 nodes, negotiation-gated | reserved 0% | 159.073 | beyond horizon | 0.0033 | 0 | 13.139 | 0 | +69.543 |
-| 4 + 20 nodes, negotiation-gated | reserved 50% | 83.751 | 147.523 | 0.7523 | 2000 | 2745.56 | 0.8738 | +7.011 |
-| 4 + 20 nodes, negotiation-gated | reserved 100% | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 |
-| 4 + 20 nodes, negotiation-gated | reserved 0%, clock Day 0 | 93.264 | 132.134 | 0.5749 | 1000 | 2030.49 | 0 | +15.842 |
-| 4 + 20 nodes, negotiation-gated | reserved 50%, clock Day 0 | 81.674 | 116.216 | 0.8223 | 2000 | 3261.2 | 0.8738 | +2.339 |
-| 4 + 20 nodes, negotiation-gated | reserved 100%, activation lag | 110.517 | 147.49 | 0.2438 | 0 | 643.874 | 1 | +31.862 |
-| 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag | 114.065 | 161.9 | 0.202 | 0 | 526.927 | 0.8738 | +35.039 |
-| 4 + 20 nodes, negotiation-gated | reserved 100%, activation lag, clock Day 0 | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | +0.016 |
-| 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag, clock Day 0 | 81.674 | 116.216 | 0.8223 | 2000 | 3261.2 | 0.8738 | +2.339 |
-| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0 (what-if) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 |
-| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.1 (what-if) | 82.218 | 148.988 | 0.7453 | 2000 | 3018.09 | 1 | +5.708 |
-| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.25 (what-if) | 87.177 | 172.094 | 0.647 | 2000 | 2561.69 | 1 | +12.764 |
-| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.1, backups 1 (what-if) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 |
-| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.1, backups 2 (what-if) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 |
-| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.25, backups 1 (what-if) | 80.084 | 116.468 | 0.827 | 2000 | 3537.43 | 1 | +2.845 |
-| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.25, backups 2 (what-if) | 80.084 | 113.476 | 0.8383 | 2000 | 3550.15 | 1 | +1.911 |
+| Arm | Fill-finish capacity | First GMP lot p50 (d) | p90 (d) | Share within 100 d | Doses by day 100 p50 | Doses by day 100 mean | Bound node reserved | First lot vs default (mean d) | Spare reservations held | Spare node-days unused (mean) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 4 nodes | default (all pre-reserved) | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 |  |  |  |  |
+| 4 nodes | reserved 0% | 158.994 | beyond horizon | 0.0014 | 0 | 1.434 | 0 | +67.184 |  |  |
+| 4 nodes | reserved 50% | 86.821 | beyond horizon | 0.6152 | 2000 | 2962.03 | 0.7405 | +12.857 |  |  |
+| 4 nodes | reserved 100% | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | 0 |  |  |
+| 4 nodes | reserved 0%, clock Day 0 | 94.033 | 139.74 | 0.5555 | 1000 | 2462.63 | 0 | +15.799 |  |  |
+| 4 nodes | reserved 50%, clock Day 0 | 82.218 | 128.74 | 0.765 | 2000 | 3817.79 | 0.7405 | +3.989 |  |  |
+| 4 nodes | reserved 100%, activation lag | 111.23 | 154.392 | 0.2108 | 0 | 602.89 | 1 | +32.526 |  |  |
+| 4 nodes | reserved 50%, activation lag | 119.654 | beyond horizon | 0.155 | 0 | 481.359 | 0.7405 | +38.82 |  |  |
+| 4 nodes | reserved 100%, activation lag, clock Day 0 | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | +0.032 |  |  |
+| 4 nodes | reserved 50%, activation lag, clock Day 0 | 82.218 | 128.74 | 0.765 | 2000 | 3817.79 | 0.7405 | +3.989 |  |  |
+| 4 nodes | reserved 100%, failure P=0 (what-if) | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | 0 |  |  |
+| 4 nodes | reserved 100%, failure P=0.1 (what-if) | 82.218 | 176.167 | 0.7172 | 2000 | 3525.22 | 1 | +5.828 |  |  |
+| 4 nodes | reserved 100%, failure P=0.25 (what-if) | 85.645 | beyond horizon | 0.6195 | 2000 | 2980.26 | 1 | +12.275 |  |  |
+| 4 nodes | reserved 100%, failure P=0.1, backups 1 (what-if; independent failures; spare-reservation cost not modelled) | 79.618 | 124.641 | 0.819 | 3000 | 4274.12 | 1 | +0.519 | 1 | 1.157 |
+| 4 nodes | reserved 100%, failure P=0.1, backups 2 (what-if; independent failures; spare-reservation cost not modelled) | 79.618 | 124.641 | 0.819 | 3000 | 4274.12 | 1 | 0 | 2 | 2.759 |
+| 4 nodes | reserved 100%, failure P=0.25, backups 1 (what-if; independent failures; spare-reservation cost not modelled) | 79.797 | 138.983 | 0.7913 | 2000 | 4036.19 | 1 | +2.864 | 1 | 3.7977 |
+| 4 nodes | reserved 100%, failure P=0.25, backups 2 (what-if; independent failures; spare-reservation cost not modelled) | 79.797 | 136.314 | 0.7946 | 2000 | 4049.33 | 1 | +2.032 | 2 | 6.8 |
+| 4 + 20 nodes | default (all pre-reserved) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 |  |  |  |  |
+| 4 + 20 nodes | reserved 0% | 159.711 | beyond horizon | 0.0066 | 0 | 19.708 | 0 | +69.651 |  |  |
+| 4 + 20 nodes | reserved 50% | 81.242 | 134.028 | 0.7841 | 2000 | 3300.34 | 0.9132 | +5.168 |  |  |
+| 4 + 20 nodes | reserved 100% | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | 0 |  |  |
+| 4 + 20 nodes | reserved 0%, clock Day 0 | 94.639 | 134.028 | 0.5594 | 1000 | 2205.18 | 0 | +16.562 |  |  |
+| 4 + 20 nodes | reserved 50%, clock Day 0 | 80.222 | 112.611 | 0.8329 | 3000 | 3679.69 | 0.9132 | +1.917 |  |  |
+| 4 + 20 nodes | reserved 100%, activation lag | 111.422 | 140.475 | 0.2533 | 0 | 729.226 | 1 | +31.955 |  |  |
+| 4 + 20 nodes | reserved 50%, activation lag | 113.488 | 156.502 | 0.1993 | 0 | 531.179 | 0.9132 | +34.728 |  |  |
+| 4 + 20 nodes | reserved 100%, activation lag, clock Day 0 | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | +0.054 |  |  |
+| 4 + 20 nodes | reserved 50%, activation lag, clock Day 0 | 80.222 | 112.611 | 0.8329 | 3000 | 3679.69 | 0.9132 | +1.917 |  |  |
+| 4 + 20 nodes | reserved 100%, failure P=0 (what-if) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | 0 |  |  |
+| 4 + 20 nodes | reserved 100%, failure P=0.1 (what-if) | 82.151 | 148.988 | 0.7593 | 2000 | 3381.39 | 1 | +5.613 |  |  |
+| 4 + 20 nodes | reserved 100%, failure P=0.25 (what-if) | 87.019 | 170.44 | 0.6605 | 2000 | 2895.36 | 1 | +12.812 |  |  |
+| 4 + 20 nodes | reserved 100%, failure P=0.1, backups 1 (what-if; independent failures; spare-reservation cost not modelled) | 78.214 | 106.173 | 0.8588 | 3000 | 4077.86 | 1 | 0 | 1 | 0.4748 |
+| 4 + 20 nodes | reserved 100%, failure P=0.1, backups 2 (what-if; independent failures; spare-reservation cost not modelled) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | 0 | 2 | 0 |
+| 4 + 20 nodes | reserved 100%, failure P=0.25, backups 1 (what-if; independent failures; spare-reservation cost not modelled) | 79.718 | 114.543 | 0.8297 | 3000 | 3865.01 | 1 | +2.402 | 1 | 3.6181 |
+| 4 + 20 nodes | reserved 100%, failure P=0.25, backups 2 (what-if; independent failures; spare-reservation cost not modelled) | 78.891 | 112.611 | 0.841 | 3000 | 3892.31 | 1 | +1.911 | 2 | 3.7861 |
+| 4 + 20 nodes, negotiation-gated | default (all pre-reserved) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 |  |  |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 0% | 159.073 | beyond horizon | 0.0033 | 0 | 13.139 | 0 | +69.543 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 50% | 83.751 | 147.523 | 0.7523 | 2000 | 2745.56 | 0.8738 | +7.011 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 100% | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 0%, clock Day 0 | 93.264 | 132.134 | 0.5749 | 1000 | 2030.49 | 0 | +15.842 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 50%, clock Day 0 | 81.674 | 116.216 | 0.8223 | 2000 | 3261.2 | 0.8738 | +2.339 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, activation lag | 110.517 | 147.49 | 0.2438 | 0 | 643.874 | 1 | +31.862 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag | 114.065 | 161.9 | 0.202 | 0 | 526.927 | 0.8738 | +35.039 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, activation lag, clock Day 0 | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | +0.016 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag, clock Day 0 | 81.674 | 116.216 | 0.8223 | 2000 | 3261.2 | 0.8738 | +2.339 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0 (what-if) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.1 (what-if) | 82.218 | 148.988 | 0.7453 | 2000 | 3018.09 | 1 | +5.708 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.25 (what-if) | 87.177 | 172.094 | 0.647 | 2000 | 2561.69 | 1 | +12.764 |  |  |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.1, backups 1 (what-if; independent failures; spare-reservation cost not modelled) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 | 1 | 0.1228 |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.1, backups 2 (what-if; independent failures; spare-reservation cost not modelled) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 | 2 | 0 |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.25, backups 1 (what-if; independent failures; spare-reservation cost not modelled) | 80.084 | 116.468 | 0.827 | 2000 | 3537.43 | 1 | +2.845 | 1 | 3.0645 |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.25, backups 2 (what-if; independent failures; spare-reservation cost not modelled) | 80.084 | 113.476 | 0.8383 | 2000 | 3550.15 | 1 | +1.911 | 2 | 3.7861 |
 
 "Beyond horizon" means the quantile lies past day 180. The mean first-lot
 difference covers only replicates where both runs reach the lot, so with none
@@ -459,8 +474,10 @@ most of that what-if slippage: at P = 0.1 the mean slip falls from
 +2.4-2.9 days, share 0.7913 / 0.8297 / 0.827. A second backup removes
 the rest at P = 0.1 (mean slip 0 in every arm) and leaves +1.9-2.0 days
 at P = 0.25. That is the arithmetic of independent draws -- a backup only
-fails to rescue when it fails too -- before any cost of holding the spare
-reservations, which is not modelled.
+fails to rescue when it fails too -- read beside the spare reservations
+held and their unused node-days in the last two columns; the cost of
+holding them is not modelled, and correlated failures would shrink the
+benefit.
 
 **Limits.** Reservation is drawn per node, so the realised share varies by
 replicate around the expected one. The critical-path figures use the static
@@ -472,7 +489,9 @@ cost. A node's lead time or activation lag runs once even when several
 programmes use it. Reserved capacity either activates after the lag or, with
 the lag off, at once; a chance that it fails to activate exists only as the
 uncalibrated what-if lever above, and the backup mitigation assumes
-independent per-node failures and models no cost of the spare reservations.
+independent per-node failures, counts the spare reservations held and
+their unused node-days without pricing them, and models no cost of
+holding them.
 
 ## 5. Emergency regulatory review
 

@@ -24,8 +24,12 @@ unreserved node. No published failure rate was found, so P is an
 uncalibrated what-if, not an estimate. Further rows add the opt-in
 reserved-backup mitigation at the same P values (1 and 2 backups): when the
 bound reserved node fails, that many other reserved nodes are tried first,
-each with its own failure draw, before the acquisition lead time. It models
-no cost of holding the extra reservations. Reservation, lead-time, activation-lag and failure draws use their
+each with its own failure draw, before the acquisition lead time. The spare
+reservations are counted, not priced (option D, #163): each backup row
+reports ``spare_reservations_held`` (= N) and the mean
+``spare_reserved_node_days_unused`` from binding to the first fill (or the
+horizon), and its label states that the spare-reservation cost is not
+modelled and that failures are assumed independent. Reservation, lead-time, activation-lag and failure draws use their
 own named streams, so every run shares scenarios, federations and durations;
 the script checks that the replicates match and refuses to report otherwise.
 
@@ -57,6 +61,14 @@ from simulation.register.check import load_register  # noqa: E402
 ARMS_DIR = ROOT / "simulation/fixtures/monte_carlo"
 DEFAULT_ARMS = (ARMS_DIR / "arm_4_nodes.json", ARMS_DIR / "arm_4_plus_20_nodes.json",
                 ARMS_DIR / "arm_4_plus_20_gated.json")
+BACKUP_ROW_SUFFIX = "(what-if; independent failures; spare-reservation cost not modelled)"
+
+
+def row_label(share: float, failure: float, backups: int) -> str:
+    """The one label for a backup row, used by the table, the JSON and section 4 (#163)."""
+    return f"reserved {share * 100:g}%, failure P={failure:g}, backups {backups} {BACKUP_ROW_SUFFIX}"
+
+
 # (label, reserved share, lead-time clock, activation lag, reserved-failure probability, reserved backups)
 Variant = Union[Tuple[str, float, str], Tuple[str, float, str, bool], Tuple[str, float, str, bool, float],
                 Tuple[str, float, str, bool, float, int]]
@@ -73,17 +85,18 @@ VARIANTS: Tuple[Tuple[str, float, str, bool, float, int], ...] = (
     ("reserved 100%, failure P=0 (what-if)", 1.0, "binding", False, 0.0, 0),
     ("reserved 100%, failure P=0.1 (what-if)", 1.0, "binding", False, 0.1, 0),
     ("reserved 100%, failure P=0.25 (what-if)", 1.0, "binding", False, 0.25, 0),
-    ("reserved 100%, failure P=0.1, backups 1 (what-if)", 1.0, "binding", False, 0.1, 1),
-    ("reserved 100%, failure P=0.1, backups 2 (what-if)", 1.0, "binding", False, 0.1, 2),
-    ("reserved 100%, failure P=0.25, backups 1 (what-if)", 1.0, "binding", False, 0.25, 1),
-    ("reserved 100%, failure P=0.25, backups 2 (what-if)", 1.0, "binding", False, 0.25, 2),
+    (row_label(1.0, 0.1, 1), 1.0, "binding", False, 0.1, 1),
+    (row_label(1.0, 0.1, 2), 1.0, "binding", False, 0.1, 2),
+    (row_label(1.0, 0.25, 1), 1.0, "binding", False, 0.25, 1),
+    (row_label(1.0, 0.25, 2), 1.0, "binding", False, 0.25, 2),
 )
 NOTICE = ("Synthetic, illustrative and uncalibrated. The default treats every fill-finish node as pre-reserved and "
           "immediately usable; the variants make unreserved fill-finish capacity wait an acquisition lead time, and "
           "the activation-lag rows make reserved capacity wait a switch-on lag (opt-in priors from grey literature, "
           "docs/literature-priors.md); the failure rows are an uncalibrated what-if lever (no published failure "
-          "rate was found), not an estimate; the backup rows try other reserved nodes first and model no cost "
-          "of holding them. Not a forecast, not real capacity, authorizes nothing.")
+          "rate was found), not an estimate; the backup rows try other reserved nodes first, assume independent "
+          "failures, count the spare reservations held and their unused node-days, and do not model their "
+          "cost. Not a forecast, not real capacity, authorizes nothing.")
 
 
 def _unpack(variant: Variant) -> Tuple[str, float, str, bool, float, int]:
@@ -116,6 +129,10 @@ def summarise(arm_report: dict, primary: str) -> dict:
         if "share_bound_node_failed_activation" in m["fill_finish_reservation"]:
             out["share_bound_node_failed_activation"] = \
                 m["fill_finish_reservation"]["share_bound_node_failed_activation"]
+        if "spare_reservations_held" in m["fill_finish_reservation"]:
+            out["spare_reservations_held"] = m["fill_finish_reservation"]["spare_reservations_held"]
+            out["spare_reserved_node_days_unused"] = \
+                m["fill_finish_reservation"]["spare_reserved_node_days_unused"]
     return out
 
 
@@ -139,7 +156,8 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
     base, _ = run_experiment(arms, base_seed, n, sampling=sampling, register=register)
     replicates = base["config"]["replicates_run"]
     reports: Dict[str, dict] = {}
-    unpacked = [_unpack(v) for v in variants]
+    unpacked = [(row_label(share, failure, backups) if backups else label, share, clock, lag, failure, backups)
+                for label, share, clock, lag, failure, backups in (_unpack(v) for v in variants)]
     for label, share, clock, lag, failure, backups in unpacked:
         update = dict(fill_finish_reserved_share=share, fill_finish_lead_time_clock=clock,
                       fill_finish_activation_lag=lag, fill_finish_reserved_failure=failure or None,
@@ -187,7 +205,10 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
                                    "(uncalibrated what-if, no published rate) and waits the acquisition lead time "
                                    "like an unreserved node, unless reserved backups are set, in which case that "
                                    "many other reserved nodes are tried first, each with its own failure draw, "
-                                   "before the lead time (no cost of the extra reservations is modelled); "
+                                   "before the lead time (failures assumed independent; the spare reservations "
+                                   "are counted as spare_reservations_held and mean "
+                                   "spare_reserved_node_days_unused from binding to the first fill or the horizon, "
+                                   "never priced, and their cost is not modelled); "
                                    "paired differences are other minus default"),
         },
         "confidence": base["confidence"],
@@ -211,7 +232,8 @@ def render_markdown(comparison: dict) -> str:
              f"converged set; {cfg['sampling']} sampling), common random numbers. Confidence: "
              f"{comparison['confidence']['level']}.", ""]
     head = ["Arm", "Fill-finish capacity", "First GMP lot p50 (d)", "p90 (d)", f"Share within {w} d",
-            f"Doses by day {w} p50", f"Doses by day {w} mean", "Bound node reserved", "First lot vs default (mean d)"]
+            f"Doses by day {w} p50", f"Doses by day {w} mean", "Bound node reserved", "First lot vs default (mean d)",
+            "Spare reservations held", "Spare node-days unused (mean)"]
     lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     labels = ["default"] + [v["label"] for v in cfg["variants"]]
     for arm in cfg["arms"]:
@@ -223,7 +245,10 @@ def render_markdown(comparison: dict) -> str:
                                             fmt(r["share_within_window"]), fmt(r["doses_by_day_100_p50"]),
                                             fmt(r["doses_by_day_100_mean"]),
                                             "" if label == "default" else fmt(r["share_bound_node_reserved"]),
-                                            "" if label == "default" else fmt(diff)]) + " |")
+                                            "" if label == "default" else fmt(diff),
+                                            fmt(r["spare_reservations_held"]) if "spare_reservations_held" in r else "",
+                                            fmt(r["spare_reserved_node_days_unused"])
+                                            if "spare_reserved_node_days_unused" in r else ""]) + " |")
     lines += ["", "Illustrative only: not a forecast, not real capacity, calibrates nothing, no authorization.", ""]
     return "\n".join(lines)
 

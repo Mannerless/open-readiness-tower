@@ -367,7 +367,12 @@ results exchanged instead of proprietary source documents.
   programme rebinds to the first that activates; only when every backup
   also fails, or none is available, does it wait the acquisition lead time
   (registered default 0, `fill_finish_reservation.reserved_backups`,
-  uncalibrated). It models no cost of holding the extra reservations, and a
+  uncalibrated). The spare reservations are counted, not priced (option D,
+  #163): backup rows report `spare_reservations_held` (= N) and mean
+  `spare_reserved_node_days_unused` from binding to the first fill (or the
+  horizon), with the row-label suffix "(what-if; independent failures;
+  spare-reservation cost not modelled)" from one label function in the
+  compare script; no cost of holding them is modelled, and a
   backup is only available where another reserved node is eligible and not
   held by another programme. At N = 0 nothing is drawn or added; the
   comparison also sweeps 1 and 2 backups at P = 0.1 and 0.25.
