@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Add an opt-in reserved-backup mitigation for the reserved-failure
+  scenario lever below (`FillFinishReservation.reserved_backups` in
+  `simulation/twin/des.py`; arm field `fill_finish_reserved_backups`;
+  `run_mc.py --fill-finish-reserved-backups N`, which needs the failure
+  lever above 0). When the bound reserved node fails to activate, up to N
+  other reserved nodes are tried first, in binding order, each with its own
+  failure draw and, when set, activation lag; the programme rebinds to the
+  first that activates, and only when every backup also fails, or none is
+  available, does it wait the acquisition lead time. The registered default
+  is 0 (`fill_finish_reservation.reserved_backups`, one new `uncalibrated`
+  entry); it is a scenario lever stacked on the failure what-if, assumes
+  independent per-node failures, and models no cost of holding the spare
+  reservations (`docs/literature-priors.md` section 4).
+  `compare_fill_finish_reservation.py` also sweeps 1 and 2 backups at
+  P = 0.1 and 0.25 (seed 7, 224 replicates): one backup cuts the mean
+  first-lot slip from +5.6-5.8 to +0-0.5 days at P = 0.1 and from
+  +12.3-12.8 to +2.4-2.9 days at P = 0.25; a second backup leaves 0 and
+  +1.9-2.0 days respectively. Off by default: at N = 0 nothing is drawn or
+  added, and default `report.json` differs from the failure-lever branch
+  only in the embedded register digest. (Follow-up to #113.)
 - Add an opt-in reserved-failure scenario lever for fill-finish capacity
   reserved in advance (`FillFinishReservation.reserved_failure_probability`
   in `simulation/twin/des.py`; arm field `fill_finish_reserved_failure`;
