@@ -346,7 +346,19 @@ results exchanged instead of proprietary source documents.
   lag delays the first fill, the static critical path includes it as
   `fill_finish_activation`. Off, reserved capacity is usable at once and
   reports keep their bytes; the comparison also reports 100% and 50%
-  reserved with the lag on, on both clocks.
+  reserved with the lag on, on both clocks. A third opt-in, the arm field
+  `fill_finish_reserved_failure` or `run_mc.py
+  --fill-finish-reserved-failure P`, makes each reserved node fail to
+  activate with probability P (one draw per node from
+  `fill_finish_reserved_failure:<node>`; registered default 0,
+  `fill_finish_reservation.reserved_failure_probability`, uncalibrated).
+  No published failure rate was found, so P is a scenario lever (what-if),
+  not an estimate. A failed node waits the acquisition lead time like an
+  unreserved node, with no activation lag, so P = 1 at 100% reserved
+  matches the 0%-reserved run; binding still prefers reserved nodes,
+  because the failure is found only when the node is called. At P = 0
+  nothing is drawn or added and reports keep their bytes; the comparison
+  sweeps P = 0, 0.1 and 0.25 at 100% reserved.
 - Opt-in site-licensure step (`simulation/twin/site_licensure.py`, inputs in
   `simulation/fixtures/site_licensure_step.json`; `run_mc.py
   --site-licensure-step`, an arm's `site_licensure_step`, or

@@ -251,7 +251,9 @@ and reserved windows opening about 1 to 5 months after agreement. A scenario
 without pre-reserved fill-finish would need a lead time of weeks to months
 that the model does not represent. The audited reservation is a single case,
 not a distribution: even reserved capacity took about a month to switch on.
-Nothing was found on lot interval.
+No published rate was found for reserved capacity failing to activate at
+all: the accounts are anecdotal, so that chance can only be a scenario
+lever, not an estimate. Nothing was found on lot interval.
 
 **Evidence strength: weak** (grey literature, partly plans).
 
@@ -294,6 +296,23 @@ the lag has no separate clock flag. Without a reserved share the default
 still treats every node as reserved, so the lag then applies to every
 fill-finish node. Off, reserved capacity stays usable at once.
 
+A third opt-in, `run_mc.py --fill-finish-reserved-failure P` (or an arm's
+`fill_finish_reserved_failure`), is the reserved-failure scenario lever:
+each reserved node fails to activate with probability P, drawn once per node
+from `fill_finish_reserved_failure:<node>`. The registered default is 0
+(`fill_finish_reservation.reserved_failure_probability`, uncalibrated); a run
+sets its own P. Because no published failure rate was found, any non-zero P
+is an uncalibrated what-if, not an estimate, and the sweep below (P = 0,
+0.1, 0.25 at 100% reserved) is a scenario lever only. A failed reserved node
+behaves like an unreserved one: it waits the acquisition lead time on the
+same clock, with no activation lag. That choice keeps the node in play (the
+capacity exists, it just was not there when called, so it is acquired like
+any other) and makes P = 1 at 100% reserved match the 0%-reserved run,
+which the tests check. Binding still prefers reserved nodes, because the
+failure is only found when the node is called. Without a reserved share
+every node is treated as reserved, so the lever then applies to every
+fill-finish node. At P = 0 nothing is drawn or added.
+
 The static critical path, bottleneck and single-point-of-failure figures
 represent that wait as a pseudo-activity, `fill_finish_acquisition`. The wait
 is time until an unreserved fill-finish node can take a first fill, so it is
@@ -310,15 +329,18 @@ base case the lead time has already pushed past the window is not attributed
 to the wait. With the option off, or with every node reserved and the
 activation lag off, no pseudo-activity is added and those figures are
 unchanged. With the activation lag on, a reserved node's wait is the
-pseudo-activity `fill_finish_activation`, represented the same way.
+pseudo-activity `fill_finish_activation`, represented the same way. A
+reserved node that fails to activate waits as `fill_finish_acquisition`,
+like an unreserved node.
 
     python simulation/monte_carlo/compare_fill_finish_reservation.py --n 280 --base-seed 7
 
 **Synthetic, illustrative, uncalibrated; simulated, not a forecast.** Seed 7,
 the three standard arms. The default run converges at 224 replicates per arm
 (the published figures, every node pre-reserved); each variant runs exactly
-those 224 replicates with common random numbers (reservation, lead-time and
-activation-lag draws use their own streams). "Bound node reserved" is the
+those 224 replicates with common random numbers (reservation, lead-time,
+activation-lag and reserved-failure draws use their own streams). The
+failure rows are the what-if sweep P = 0, 0.1, 0.25 at 100% reserved. "Bound node reserved" is the
 weighted share of replicates whose fill-finish node was pre-reserved.
 
 | Arm | Fill-finish capacity | First GMP lot p50 (d) | p90 (d) | Share within 100 d | Doses by day 100 p50 | Doses by day 100 mean | Bound node reserved | First lot vs default (mean d) |
@@ -333,6 +355,9 @@ weighted share of replicates whose fill-finish node was pre-reserved.
 | 4 nodes | reserved 50%, activation lag | 119.654 | beyond horizon | 0.155 | 0 | 481.359 | 0.7405 | +38.82 |
 | 4 nodes | reserved 100%, activation lag, clock Day 0 | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | +0.032 |
 | 4 nodes | reserved 50%, activation lag, clock Day 0 | 82.218 | 128.74 | 0.765 | 2000 | 3817.79 | 0.7405 | +3.989 |
+| 4 nodes | reserved 100%, failure P=0 (what-if) | 79.441 | 121.374 | 0.8289 | 3000 | 4300.4 | 1 | 0 |
+| 4 nodes | reserved 100%, failure P=0.1 (what-if) | 82.218 | 176.167 | 0.7172 | 2000 | 3525.22 | 1 | +5.828 |
+| 4 nodes | reserved 100%, failure P=0.25 (what-if) | 85.645 | beyond horizon | 0.6195 | 2000 | 2980.26 | 1 | +12.275 |
 | 4 + 20 nodes | default (all pre-reserved) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | | |
 | 4 + 20 nodes | reserved 0% | 159.711 | beyond horizon | 0.0066 | 0 | 19.708 | 0 | +69.651 |
 | 4 + 20 nodes | reserved 50% | 81.242 | 134.028 | 0.7841 | 2000 | 3300.34 | 0.9132 | +5.168 |
@@ -343,6 +368,9 @@ weighted share of replicates whose fill-finish node was pre-reserved.
 | 4 + 20 nodes | reserved 50%, activation lag | 113.488 | 156.502 | 0.1993 | 0 | 531.179 | 0.9132 | +34.728 |
 | 4 + 20 nodes | reserved 100%, activation lag, clock Day 0 | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | +0.054 |
 | 4 + 20 nodes | reserved 50%, activation lag, clock Day 0 | 80.222 | 112.611 | 0.8329 | 3000 | 3679.69 | 0.9132 | +1.917 |
+| 4 + 20 nodes | reserved 100%, failure P=0 (what-if) | 78.14 | 106.173 | 0.8621 | 3000 | 4087.72 | 1 | 0 |
+| 4 + 20 nodes | reserved 100%, failure P=0.1 (what-if) | 82.151 | 148.988 | 0.7593 | 2000 | 3381.39 | 1 | +5.613 |
+| 4 + 20 nodes | reserved 100%, failure P=0.25 (what-if) | 87.019 | 170.44 | 0.6605 | 2000 | 2895.36 | 1 | +12.812 |
 | 4 + 20 nodes, negotiation-gated | default (all pre-reserved) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | | |
 | 4 + 20 nodes, negotiation-gated | reserved 0% | 159.073 | beyond horizon | 0.0033 | 0 | 13.139 | 0 | +69.543 |
 | 4 + 20 nodes, negotiation-gated | reserved 50% | 83.751 | 147.523 | 0.7523 | 2000 | 2745.56 | 0.8738 | +7.011 |
@@ -353,6 +381,9 @@ weighted share of replicates whose fill-finish node was pre-reserved.
 | 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag | 114.065 | 161.9 | 0.202 | 0 | 526.927 | 0.8738 | +35.039 |
 | 4 + 20 nodes, negotiation-gated | reserved 100%, activation lag, clock Day 0 | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | +0.016 |
 | 4 + 20 nodes, negotiation-gated | reserved 50%, activation lag, clock Day 0 | 81.674 | 116.216 | 0.8223 | 2000 | 3261.2 | 0.8738 | +2.339 |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0 (what-if) | 78.66 | 108.048 | 0.8594 | 2000 | 3745.56 | 1 | 0 |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.1 (what-if) | 82.218 | 148.988 | 0.7453 | 2000 | 3018.09 | 1 | +5.708 |
+| 4 + 20 nodes, negotiation-gated | reserved 100%, failure P=0.25 (what-if) | 87.177 | 172.094 | 0.647 | 2000 | 2561.69 | 1 | +12.764 |
 
 "Beyond horizon" means the quantile lies past day 180. The mean first-lot
 difference covers only replicates where both runs reach the lot, so with none
@@ -378,7 +409,15 @@ absorbed by slack: p50 stays 79.441 / 78.14 / 78.66, the 100-day share stays
 Day-0 acquisition clock and no lag (82.218 / 80.222 / 81.674 days; share
 0.765 / 0.8329 / 0.8223), because the reserved nodes' lag finishes before the
 fill is ready and the unreserved nodes still wait the acquisition lead time.
-The lag prior rests on one audited case and is uncalibrated.
+The lag prior rests on one audited case and is uncalibrated. The failure
+rows are a what-if sweep, not a rate: at P = 0 they match the default
+exactly; at P = 0.1 the first-GMP-lot p50 moves to 82.218 / 82.151 /
+82.218 days and the 100-day share to 0.7172 / 0.7593 / 0.7453; at P = 0.25
+the p50 moves to 85.645 / 87.019 / 87.177 days and the share to 0.6195 /
+0.6605 / 0.647, with a mean slip of about +12.3 to +12.8 days. Read them as
+"even a one-in-ten chance that the reserved node is not there when called
+costs about a tenth of the 100-day share", not as a measured failure
+probability: no published rate was found.
 
 **Limits.** Reservation is drawn per node, so the realised share varies by
 replicate around the expected one. The critical-path figures use the static
