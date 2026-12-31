@@ -90,10 +90,11 @@ def lag(node_id, dist=None):
     return dist.sample(RandomStreams(SEED).stream(fill_finish_activation_stream(node_id)))
 
 
-def reservation(reserved=(), clock="binding", dist=None, activation_lag=None, failure=0.0):
+def reservation(reserved=(), clock="binding", dist=None, activation_lag=None, failure=0.0, backups=0):
     return FillFinishReservation(reserved_nodes=list(reserved), clock=clock,
                                  lead_time=dist or load_fill_finish_reservation_config().acquisition_lead_time_days,
-                                 activation_lag=activation_lag, reserved_failure_probability=failure)
+                                 activation_lag=activation_lag, reserved_failure_probability=failure,
+                                 reserved_backups=backups)
 
 
 def test_fixture_is_the_documented_prior():
@@ -101,6 +102,7 @@ def test_fixture_is_the_documented_prior():
     assert cfg.acquisition_lead_time_days == Triangular(low=30, mode=60, high=150)
     assert cfg.activation_lag_days == Triangular(low=7, mode=30, high=60)
     assert cfg.reserved_failure_probability == 0.0  # registered default: lever off
+    assert cfg.reserved_backups == 0  # registered default: mitigation off
     assert "docs/literature-priors.md" in cfg.assumptions_note
 
 
@@ -188,16 +190,20 @@ def test_register_covers_the_new_parameter():
     pid = "fill_finish_reservation.acquisition_lead_time_days"
     lag_pid = "fill_finish_reservation.activation_lag_days"
     fail_pid = "fill_finish_reservation.reserved_failure_probability"
+    backup_pid = "fill_finish_reservation.reserved_backups"
     assert params[pid].kind == "fill_finish_reservation"
     assert params[lag_pid].kind == "fill_finish_reservation"
     assert params[fail_pid].kind == "fill_finish_reservation" and params[fail_pid].value == 0.0
+    assert params[backup_pid].kind == "fill_finish_reservation" and params[backup_pid].value == 0
     entry = load_register().by_id()[pid]
     lag_entry = load_register().by_id()[lag_pid]
     fail_entry = load_register().by_id()[fail_pid]
+    backup_entry = load_register().by_id()[backup_pid]
     assert entry.calibration == "uncalibrated" and "docs/literature-priors.md" in entry.source
     assert lag_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in lag_entry.source
     assert fail_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in fail_entry.source
     assert "what-if" in fail_entry.source and "not an estimate" in fail_entry.source
+    assert backup_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in backup_entry.source
     assert check(load_register(), params).ok
 
 
@@ -222,7 +228,7 @@ def test_monte_carlo_opt_in_is_recorded_deterministic_and_off_by_default():
     arm = r1["arms"][0]
     assert arm["fill_finish_reserved_share"] == 0.0 and arm["fill_finish_lead_time_clock"] == "binding"
     assert r1["config"]["fill_finish_reservation"]["acquisition_lead_time_days"]["mode"] == 60
-    assert r1["register"]["parameters_used"] == r_off["register"]["parameters_used"] + 3
+    assert r1["register"]["parameters_used"] == r_off["register"]["parameters_used"] + 4
     assert arm["metrics"]["fill_finish_reservation"]["share_bound_node_reserved"] == 0.0
     later = sum(1 for a, b in zip(r1["arms"][0]["replicates"], r_off["arms"][0]["replicates"])
                 if a["milestones"]["days_to_first_gmp_lot"] != b["milestones"]["days_to_first_gmp_lot"])
@@ -607,3 +613,150 @@ def test_comparison_includes_the_reserved_failure_sweep():
     assert [v["fill_finish_reserved_failure"] for v in a["config"]["variants"]] == [0.0, 0.1, 0.25]
     table = render_markdown(a)
     assert "| 4 nodes | reserved 100%, failure P=0.25 (what-if) |" in table
+
+
+def test_reserved_backups_off_and_p0_leave_the_run_unchanged(twin):
+    nodes, draws, scenario, cmos = world(fill_finish_nodes=4)
+    off = single(nodes, draws, scenario, twin)
+    # N = 0 is exactly the failure lever alone; backups with P = 0 draw nothing.
+    failed = single(nodes, draws, scenario, twin, reservation(cmos, failure=1.0))
+    no_backup = single(nodes, draws, scenario, twin, reservation(cmos, failure=1.0, backups=0))
+    assert no_backup.model_dump_json() == failed.model_dump_json()
+    p0 = single(nodes, draws, scenario, twin, reservation(cmos, failure=0.0, backups=2))
+    assert p0.model_dump_json() == off.model_dump_json()
+    assert not any(e.type.startswith("fill_finish_backup") for e in p0.events)
+
+
+def test_reserved_backup_rebinds_to_the_first_node_that_activates(twin):
+    # Seed 11 failure draws: VP-01 0.938, VP-02 0.851, VP-03 0.219, VP-04 0.972,
+    # so at P = 0.95 the bound node and two backups fail and the third activates.
+    nodes, draws, scenario, cmos = world(fill_finish_nodes=4)
+    off = single(nodes, draws, scenario, twin)
+    assert off.fill_finish_node == cmos[0]
+    exhausted = single(nodes, draws, scenario, twin, reservation(cmos, failure=0.95, backups=2))
+    assert exhausted.fill_finish_node == cmos[0]  # no backup left: lead-time wait as before
+    assert exhausted.milestones["days_to_first_gmp_lot"] == pytest.approx(67.0 + lead(cmos[0]))
+    assert [e.type for e in exhausted.events if e.type.startswith("fill_finish_backup")] == \
+        ["fill_finish_backup_failed", "fill_finish_backup_failed"]
+    rescued = single(nodes, draws, scenario, twin, reservation(cmos, failure=0.95, backups=3))
+    assert rescued.fill_finish_node == cmos[3]
+    assert rescued.milestones == off.milestones  # the failure wait is eliminated, not shortened
+    kinds = [e.type for e in rescued.events]
+    assert kinds.count("fill_finish_backup_failed") == 2 and kinds.count("fill_finish_backup") == 1
+    assert "fill_finish_acquisition" not in kinds
+    # Deterministic per seed: the same run again is byte-identical.
+    again = single(nodes, draws, scenario, twin, reservation(cmos, failure=0.95, backups=3))
+    assert again.model_dump_json() == rescued.model_dump_json()
+
+
+def test_reserved_backup_waits_its_activation_lag_when_that_lever_is_on(twin):
+    nodes, draws, scenario, cmos = world(fill_finish_nodes=4)
+    lag_dist = load_fill_finish_reservation_config().activation_lag_days
+    on = single(nodes, draws, scenario, twin,
+                reservation(cmos, activation_lag=lag_dist, failure=0.95, backups=3))
+    assert on.fill_finish_node == cmos[3]
+    assert on.milestones["days_to_first_gmp_lot"] == pytest.approx(67.0 + lag(cmos[3]))
+    kinds = [e.type for e in on.events]
+    assert "fill_finish_backup" in kinds and "fill_finish_activation" in kinds
+    assert "fill_finish_acquisition" not in kinds
+
+
+def test_reserved_backup_needs_a_reserved_node_to_try(twin):
+    # Only the bound node is reserved, so there is no backup to try at any N.
+    nodes, draws, scenario, cmos = world(fill_finish_nodes=2)
+    on = single(nodes, draws, scenario, twin, reservation([cmos[0]], failure=1.0, backups=2))
+    assert on.fill_finish_node == cmos[0]
+    assert on.milestones["days_to_first_gmp_lot"] == pytest.approx(67.0 + lead(cmos[0]))
+    assert not any(e.type.startswith("fill_finish_backup") for e in on.events)
+
+
+def test_monte_carlo_reserved_backups_are_recorded_deterministic_and_mitigate():
+    from simulation.monte_carlo.run_mc import ArmConfig, load_arm, report_bytes, run_experiment
+
+    base = load_arm(ARMS / "arm_4_nodes.json")
+    assert base.fill_finish_reserved_backups == 0
+    with pytest.raises(ValidationError):
+        ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_backups=1))  # needs the lever
+    with pytest.raises(ValidationError):
+        ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_failure=0.25,
+                                      fill_finish_reserved_backups=-1))
+    plain = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0,
+                                          fill_finish_reserved_failure=0.25))
+    backed = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0,
+                                           fill_finish_reserved_failure=0.25,
+                                           fill_finish_reserved_backups=2))
+    r_plain, _ = run_experiment([plain], base_seed=SEED, n=28, early_stop=False)
+    r1, _ = run_experiment([backed], base_seed=SEED, n=28, early_stop=False)
+    r2, _ = run_experiment([backed], base_seed=SEED, n=28, early_stop=False)
+    assert report_bytes(r1) == report_bytes(r2)  # same seed, same bytes
+    assert r1["arms"][0]["fill_finish_reserved_backups"] == 2
+    assert "fill_finish_reserved_backups" not in r_plain["arms"][0]
+    assert r1["config"]["fill_finish_reservation"]["reserved_backups"] == 0
+    # Option D (#163): the spare reservations are counted, not priced, and
+    # nothing new is registered. Absent at N = 0, so those reports keep bytes.
+    backed_metrics = r1["arms"][0]["metrics"]["fill_finish_reservation"]
+    assert backed_metrics["spare_reservations_held"] == 2
+    assert backed_metrics["spare_reserved_node_days_unused"] >= 0
+    assert "not modelled" in backed_metrics["spare_cost_definition"]
+    assert "from day 0" in backed_metrics["spare_cost_definition"]  # held from the start, not binding
+    assert "spare_reservations_held" not in r_plain["arms"][0]["metrics"]["fill_finish_reservation"]
+    assert all(row["fill_finish_reservation"]["spare_reservations_held"] == 2
+               for row in r1["arms"][0]["replicates"])
+    assert all("spare_reservations_held" not in row["fill_finish_reservation"]
+               for row in r_plain["arms"][0]["replicates"])
+    failed_plain = r_plain["arms"][0]["metrics"]["fill_finish_reservation"][
+        "share_bound_node_failed_activation"]
+    failed_backed = r1["arms"][0]["metrics"]["fill_finish_reservation"][
+        "share_bound_node_failed_activation"]
+    assert failed_backed <= failed_plain  # a successful backup is the bound node, and it did not fail
+    # No replicate is made later by trying a backup first (common random numbers).
+    for backed_row, plain_row in zip(r1["arms"][0]["replicates"], r_plain["arms"][0]["replicates"]):
+        b = backed_row["milestones"]["days_to_first_gmp_lot"]
+        p = plain_row["milestones"]["days_to_first_gmp_lot"]
+        assert b is not None or p is None
+        if b is not None and p is not None:
+            assert b <= p + 1e-9
+
+
+def test_comparison_includes_the_reserved_backup_sweep():
+    from simulation.monte_carlo.compare_fill_finish_reservation import (BACKUP_ROW_SUFFIX, compare,
+                                                                        comparison_bytes, render_markdown, row_label)
+    from simulation.monte_carlo.run_mc import load_arm
+
+    arms = [load_arm(ARMS / "arm_4_nodes.json")]
+    variants = (("reserved 100%, failure P=0.25 (what-if)", 1.0, "binding", False, 0.25, 0),
+                (row_label(1.0, 0.25, 1), 1.0, "binding", False, 0.25, 1),
+                (row_label(1.0, 0.25, 2), 1.0, "binding", False, 0.25, 2))
+    a = compare(arms, 5, 14, variants=variants)
+    b = compare(arms, 5, 14, variants=variants)
+    assert comparison_bytes(a) == comparison_bytes(b)
+    res = a["results"]["4 nodes"]
+    slips = [res[label]["versus_default"]["first_lot_mean_difference_days"] for label, *_ in variants]
+    assert slips[0] >= slips[1] >= slips[2] >= 0  # backups only recover slippage
+    failed = [res[label]["share_bound_node_failed_activation"] for label, *_ in variants]
+    assert failed[0] >= failed[1] >= failed[2]
+    assert [v["fill_finish_reserved_backups"] for v in a["config"]["variants"]] == [0, 1, 2]
+    assert row_label(1.0, 0.25, 2) == ("reserved 100%, failure P=0.25, backups 2 "
+                                       "(what-if; independent failures; spare-reservation cost not modelled)")
+    assert BACKUP_ROW_SUFFIX == "(what-if; independent failures; spare-reservation cost not modelled)"
+    for n in (1, 2):  # option D counts on every backup row, in JSON and table alike
+        row = res[row_label(1.0, 0.25, n)]
+        assert row["spare_reservations_held"] == n
+        assert row["spare_reserved_node_days_unused"] >= 0
+    assert "spare_reservations_held" not in res["reserved 100%, failure P=0.25 (what-if)"]
+    assert f"| 4 nodes | {row_label(1.0, 0.25, 2)} |" in render_markdown(a)
+
+
+def test_section_4_backup_rows_carry_the_exact_suffix():
+    """Every backup row in docs/literature-priors.md section 4 ends its label
+    with the exact suffix the one label function produces (#163)."""
+    from simulation.monte_carlo.compare_fill_finish_reservation import BACKUP_ROW_SUFFIX, row_label
+
+    text = (ROOT / "docs/literature-priors.md").read_text(encoding="utf-8")
+    section = text.split("## 4. Fill-finish lead time", 1)[1].split("\n## 5.", 1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("|") and ", backups " in line]
+    assert len(rows) == 12  # 3 arms x P = 0.1/0.25 x 1/2 backups
+    for line in rows:
+        label = line.split("|")[2].strip()
+        assert label.endswith(BACKUP_ROW_SUFFIX), label
+        assert label in {row_label(1.0, p, n) for p in (0.1, 0.25) for n in (1, 2)}, label

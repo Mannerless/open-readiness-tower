@@ -358,7 +358,25 @@ results exchanged instead of proprietary source documents.
   matches the 0%-reserved run; binding still prefers reserved nodes,
   because the failure is found only when the node is called. At P = 0
   nothing is drawn or added and reports keep their bytes; the comparison
-  sweeps P = 0, 0.1 and 0.25 at 100% reserved.
+  sweeps P = 0, 0.1 and 0.25 at 100% reserved. A fourth opt-in, the arm
+  field `fill_finish_reserved_backups` or `run_mc.py
+  --fill-finish-reserved-backups N` (needs the failure lever above 0), is
+  the mitigation for that what-if: when the bound reserved node fails to
+  activate, up to N other reserved nodes are tried first, in binding order,
+  each with its own failure draw and, when set, activation lag, and the
+  programme rebinds to the first that activates; only when every backup
+  also fails, or none is available, does it wait the acquisition lead time
+  (registered default 0, `fill_finish_reservation.reserved_backups`,
+  uncalibrated). The spare reservations are counted, not priced (option D,
+  #163): backup rows report `spare_reservations_held` (= N) and mean
+  `spare_reserved_node_days_unused` from day 0 (reserved capacity is held
+  from the start of the run) to the first fill (or the horizon), with the
+  row-label suffix "(what-if; independent failures;
+  spare-reservation cost not modelled)" from one label function in the
+  compare script; no cost of holding them is modelled, and a
+  backup is only available where another reserved node is eligible and not
+  held by another programme. At N = 0 nothing is drawn or added; the
+  comparison also sweeps 1 and 2 backups at P = 0.1 and 0.25.
 - Opt-in site-licensure step (`simulation/twin/site_licensure.py`, inputs in
   `simulation/fixtures/site_licensure_step.json`; `run_mc.py
   --site-licensure-step`, an arm's `site_licensure_step`, or
