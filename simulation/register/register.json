@@ -2180,6 +2180,14 @@
       "value_sha256": "be538c66e775e3b1e1bb0bbf54562de2de16d46ea322d1d902cf0070fa2c5b7c"
     },
     {
+      "id": "fill_finish_reservation.reserved_failure_probability",
+      "kind": "fill_finish_reservation",
+      "source": "Opt-in priors of fill-finish waits before a first fill (simulation/fixtures/fill_finish_reservation.json): acquisition lead time for capacity not reserved in advance, used when a run sets a reserved share; activation lag for reserved capacity, used when a run sets --fill-finish-activation-lag; registered default 0 of the reserved-failure scenario lever, whose non-zero values a run sets with --fill-finish-reserved-failure. Rationale and published sources: docs/literature-priors.md section 4; no published reserved-failure rate was found, so non-zero values are an uncalibrated what-if, not an estimate. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
+      "calibration": "uncalibrated",
+      "calibration_reference": null,
+      "value_sha256": "8aed642bf5118b9d3c859bd4be35ecac75b6e873cce34e7b6f554b06f75550d7"
+    },
+    {
       "id": "graph.reference_100d_sampled.analytical_release.dependencies",
       "kind": "activity_graph",
       "source": "Illustrative 100-day reference activity graph (design worked example). Planning assumption, not a programme estimate.",

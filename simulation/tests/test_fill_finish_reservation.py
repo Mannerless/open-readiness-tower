@@ -27,8 +27,10 @@ from simulation.twin.des import (  # noqa: E402
     fill_finish_activity_ids,
     fill_finish_lead_stream,
     load_fill_finish_reservation_config,
+    fill_finish_reserved_failure_stream,
     load_graph,
     load_twin_config,
+    reserved_fill_finish_node_fails,
     reserved_fill_finish_nodes,
     simulate_programmes,
     simulate_response,
@@ -88,16 +90,17 @@ def lag(node_id, dist=None):
     return dist.sample(RandomStreams(SEED).stream(fill_finish_activation_stream(node_id)))
 
 
-def reservation(reserved=(), clock="binding", dist=None, activation_lag=None):
+def reservation(reserved=(), clock="binding", dist=None, activation_lag=None, failure=0.0):
     return FillFinishReservation(reserved_nodes=list(reserved), clock=clock,
                                  lead_time=dist or load_fill_finish_reservation_config().acquisition_lead_time_days,
-                                 activation_lag=activation_lag)
+                                 activation_lag=activation_lag, reserved_failure_probability=failure)
 
 
 def test_fixture_is_the_documented_prior():
     cfg = load_fill_finish_reservation_config()
     assert cfg.acquisition_lead_time_days == Triangular(low=30, mode=60, high=150)
     assert cfg.activation_lag_days == Triangular(low=7, mode=30, high=60)
+    assert cfg.reserved_failure_probability == 0.0  # registered default: lever off
     assert "docs/literature-priors.md" in cfg.assumptions_note
 
 
@@ -184,12 +187,17 @@ def test_register_covers_the_new_parameter():
     params = default_parameters()
     pid = "fill_finish_reservation.acquisition_lead_time_days"
     lag_pid = "fill_finish_reservation.activation_lag_days"
+    fail_pid = "fill_finish_reservation.reserved_failure_probability"
     assert params[pid].kind == "fill_finish_reservation"
     assert params[lag_pid].kind == "fill_finish_reservation"
+    assert params[fail_pid].kind == "fill_finish_reservation" and params[fail_pid].value == 0.0
     entry = load_register().by_id()[pid]
     lag_entry = load_register().by_id()[lag_pid]
+    fail_entry = load_register().by_id()[fail_pid]
     assert entry.calibration == "uncalibrated" and "docs/literature-priors.md" in entry.source
     assert lag_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in lag_entry.source
+    assert fail_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in fail_entry.source
+    assert "what-if" in fail_entry.source and "not an estimate" in fail_entry.source
     assert check(load_register(), params).ok
 
 
@@ -214,7 +222,7 @@ def test_monte_carlo_opt_in_is_recorded_deterministic_and_off_by_default():
     arm = r1["arms"][0]
     assert arm["fill_finish_reserved_share"] == 0.0 and arm["fill_finish_lead_time_clock"] == "binding"
     assert r1["config"]["fill_finish_reservation"]["acquisition_lead_time_days"]["mode"] == 60
-    assert r1["register"]["parameters_used"] == r_off["register"]["parameters_used"] + 2
+    assert r1["register"]["parameters_used"] == r_off["register"]["parameters_used"] + 3
     assert arm["metrics"]["fill_finish_reservation"]["share_bound_node_reserved"] == 0.0
     later = sum(1 for a, b in zip(r1["arms"][0]["replicates"], r_off["arms"][0]["replicates"])
                 if a["milestones"]["days_to_first_gmp_lot"] != b["milestones"]["days_to_first_gmp_lot"])
@@ -489,3 +497,113 @@ def test_comparison_includes_activation_lag_rows():
     assert "| 4 nodes | reserved 50%, activation lag |" in table
     assert "| 4 nodes | reserved 100%, activation lag, clock Day 0 |" in table
     assert "| 4 nodes | reserved 50%, activation lag, clock Day 0 |" in table
+
+
+def test_reserved_failure_off_and_p0_leave_a_reserved_node_unchanged(twin):
+    nodes, draws, scenario, cmos = world()
+    off = single(nodes, draws, scenario, twin)
+    for failure in (0.0,):
+        on = single(nodes, draws, scenario, twin, reservation(cmos, failure=failure))
+        assert on.model_dump_json() == off.model_dump_json()  # no draw, event or ordering change
+    from simulation.monte_carlo.run_mc import ArmConfig, load_arm, report_bytes, run_experiment
+
+    base = load_arm(ARMS / "arm_4_nodes.json")
+    assert base.fill_finish_reserved_failure is None
+    p0 = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0,
+                                       fill_finish_reserved_failure=0.0))
+    share_only = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0))
+    r_p0, _ = run_experiment([p0], base_seed=SEED, n=14, early_stop=False)
+    r_share, _ = run_experiment([share_only], base_seed=SEED, n=14, early_stop=False)
+    assert report_bytes(r_p0) == report_bytes(r_share)  # P = 0 writes and draws nothing
+    assert "fill_finish_reserved_failure" not in r_p0["arms"][0]
+
+
+def test_reserved_failure_p1_equals_the_unreserved_run(twin):
+    nodes, draws, scenario, (cmo,) = world()
+    unreserved = single(nodes, draws, scenario, twin, reservation())
+    failed = single(nodes, draws, scenario, twin, reservation([cmo], failure=1.0))
+    assert failed.fill_finish_node == unreserved.fill_finish_node == cmo
+    assert failed.milestones == unreserved.milestones
+    assert failed.activities[FILL].start_day == pytest.approx(unreserved.activities[FILL].start_day)
+    assert failed.milestones["days_to_first_gmp_lot"] == pytest.approx(67.0 + lead(cmo))
+    kinds = [e.type for e in failed.events]
+    assert "fill_finish_acquisition" in kinds and "fill_finish_activation" not in kinds
+    assert any("reserved but failed to activate" in e.detail for e in failed.events)
+    # Even with the activation lag on, a failed node waits the lead time, not the lag.
+    lag_dist = load_fill_finish_reservation_config().activation_lag_days
+    failed_lagged = single(nodes, draws, scenario, twin,
+                           reservation([cmo], activation_lag=lag_dist, failure=1.0))
+    assert failed_lagged.milestones == unreserved.milestones
+
+
+def test_reserved_failure_draw_is_deterministic_nested_and_per_node():
+    streams = RandomStreams(7)
+    nodes = compose_federation(FederationSpec(population={"cmo_fillfinish": 6, "regional_mrna_dcvm": 6}),
+                               load_archetypes(), streams)
+    ff = sorted(n.id for n in nodes if n.capacity.fill_finish_capacity_per_day)
+    for node in ff:
+        assert not reserved_fill_finish_node_fails(node, 0.0, RandomStreams(7))
+        assert reserved_fill_finish_node_fails(node, 1.0, RandomStreams(7))
+        draw = RandomStreams(7).stream(fill_finish_reserved_failure_stream(node)).random()
+        for p in (0.1, 0.25, 0.5):
+            assert reserved_fill_finish_node_fails(node, p, RandomStreams(7)) == (draw < p)
+    low = {n for n in ff if reserved_fill_finish_node_fails(n, 0.25, RandomStreams(7))}
+    high = {n for n in ff if reserved_fill_finish_node_fails(n, 0.75, RandomStreams(7))}
+    assert low <= high
+    with pytest.raises(ValueError):
+        reserved_fill_finish_node_fails(ff[0], 1.5, RandomStreams(7))
+
+
+def test_reserved_failure_beyond_the_horizon_is_named_in_a_blocker(twin):
+    nodes, draws, scenario, (cmo,) = world()
+    far = Triangular(low=200, mode=250, high=300)
+    on = single(nodes, draws, scenario, twin, reservation([cmo], dist=far, failure=1.0))
+    assert on.milestones["days_to_first_gmp_lot"] is None and not on.lots
+    assert any(f"waiting for fill-finish node {cmo} (reserved but failed to activate" in b for b in on.blockers)
+
+
+def test_monte_carlo_reserved_failure_is_recorded_and_deterministic():
+    from simulation.monte_carlo.run_mc import ArmConfig, load_arm, report_bytes, run_experiment
+
+    base = load_arm(ARMS / "arm_4_nodes.json")
+    failed = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0,
+                                           fill_finish_reserved_failure=1.0))
+    none = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=0.0))
+    r1, _ = run_experiment([failed], base_seed=SEED, n=14, early_stop=False)
+    r2, _ = run_experiment([failed], base_seed=SEED, n=14, early_stop=False)
+    r_none, _ = run_experiment([none], base_seed=SEED, n=14, early_stop=False)
+    assert report_bytes(r1) == report_bytes(r2)  # same seed, same bytes
+    # P = 1 at 100% reserved matches 0% reserved on milestones and the critical chain.
+    assert [r["milestones"] for r in r1["arms"][0]["replicates"]] == \
+        [r["milestones"] for r in r_none["arms"][0]["replicates"]]
+    assert [r["critical_activities"] for r in r1["arms"][0]["replicates"]] == \
+        [r["critical_activities"] for r in r_none["arms"][0]["replicates"]]
+    arm = r1["arms"][0]
+    assert arm["fill_finish_reserved_failure"] == 1.0
+    assert arm["metrics"]["fill_finish_reservation"]["share_bound_node_failed_activation"] == 1.0
+    assert r1["config"]["fill_finish_reservation"]["reserved_failure_probability"] == 0.0
+    with pytest.raises(ValidationError):
+        ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_failure=1.2))
+
+
+def test_comparison_includes_the_reserved_failure_sweep():
+    from simulation.monte_carlo.compare_fill_finish_reservation import compare, comparison_bytes, render_markdown
+    from simulation.monte_carlo.run_mc import load_arm
+
+    arms = [load_arm(ARMS / "arm_4_nodes.json")]
+    variants = (("reserved 100%, failure P=0 (what-if)", 1.0, "binding", False, 0.0),
+                ("reserved 100%, failure P=0.1 (what-if)", 1.0, "binding", False, 0.1),
+                ("reserved 100%, failure P=0.25 (what-if)", 1.0, "binding", False, 0.25))
+    a = compare(arms, 5, 14, variants=variants)
+    b = compare(arms, 5, 14, variants=variants)
+    assert comparison_bytes(a) == comparison_bytes(b)
+    res = a["results"]["4 nodes"]
+    assert res["reserved 100%, failure P=0 (what-if)"]["versus_default"]["first_lot_mean_difference_days"] == 0
+    p10 = res["reserved 100%, failure P=0.1 (what-if)"]
+    p25 = res["reserved 100%, failure P=0.25 (what-if)"]
+    assert 0 <= p10["share_bound_node_failed_activation"] <= p25["share_bound_node_failed_activation"] <= 1
+    assert p25["versus_default"]["first_lot_mean_difference_days"] >= \
+        p10["versus_default"]["first_lot_mean_difference_days"] >= 0
+    assert [v["fill_finish_reserved_failure"] for v in a["config"]["variants"]] == [0.0, 0.1, 0.25]
+    table = render_markdown(a)
+    assert "| 4 nodes | reserved 100%, failure P=0.25 (what-if) |" in table

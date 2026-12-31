@@ -116,7 +116,13 @@ Critical-path activities from an ``ActivityGraph`` run over the clock:
   node is usable at once unless ``activation_lag`` is set: then it waits an
   activation lag (same fixture, triangular 7/30/60 days) drawn once per node
   from ``fill_finish_activation_lag:<node>``, on the same clock, before its
-  first fill. The fill step waits for either wait; follow-on lots come after
+  first fill. With ``reserved_failure_probability`` above 0, a reserved node
+  instead fails to activate with that probability (one draw per node from
+  ``fill_finish_reserved_failure:<node>``; registered default 0, uncalibrated,
+  a scenario lever, not an estimated rate) and then behaves like an
+  unreserved node: it waits the acquisition lead time on the same clock, and
+  no activation lag is drawn for it. The fill step waits for either wait;
+  follow-on lots come after
   the first fill, so they are never delayed by it. Binding then prefers
   reserved nodes after attested status. When a wait delays the first fill,
   ``apply_fill_finish_acquisition`` adds a pseudo-activity for the static
@@ -233,7 +239,11 @@ class FillFinishReservationConfig(_Strict):
     run opts in (an arm's ``fill_finish_reserved_share``).
     ``activation_lag_days`` is how long reserved fill-finish capacity takes to
     switch on before its first fill. Read only when a run opts in (an arm's
-    ``fill_finish_activation_lag``).
+    ``fill_finish_activation_lag``). ``reserved_failure_probability`` is the
+    registered default (0: off) of the scenario lever that a reserved node
+    fails to activate; a run sets its own value with an arm's
+    ``fill_finish_reserved_failure``. No published failure rate was found, so
+    any non-zero value is an uncalibrated what-if, not an estimate.
     """
 
     schema_version: Literal[1] = 1
@@ -241,6 +251,7 @@ class FillFinishReservationConfig(_Strict):
     assumptions_note: str = Field(min_length=1)
     acquisition_lead_time_days: BaseDist
     activation_lag_days: BaseDist
+    reserved_failure_probability: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
 
 
 def load_fill_finish_reservation_config(path: Path = DEFAULT_FF_RESERVATION_CONFIG) -> FillFinishReservationConfig:
@@ -252,7 +263,11 @@ class FillFinishReservation(_Strict):
 
     A node in ``reserved_nodes`` is usable at once unless ``activation_lag`` is
     set: then, once bound, it waits an activation lag drawn from
-    ``activation_lag`` on the stream ``fill_finish_activation_lag:<node>``. Any
+    ``activation_lag`` on the stream ``fill_finish_activation_lag:<node>``.
+    With ``reserved_failure_probability`` above 0 a reserved node first draws
+    once from ``fill_finish_reserved_failure:<node>``; below the probability
+    it fails to activate and waits the acquisition lead time exactly like an
+    unreserved node (no activation lag). Any
     other fill-finish node, once bound, is usable only after a lead time drawn
     from ``lead_time`` on the stream ``fill_finish_lead_time:<node>``. The clock
     starts when the node is first bound (``binding``: the programme starts the
@@ -264,6 +279,7 @@ class FillFinishReservation(_Strict):
     lead_time: BaseDist
     clock: FillFinishLeadTimeClock = "binding"
     activation_lag: Optional[BaseDist] = None
+    reserved_failure_probability: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
 
 
 def reserved_fill_finish_nodes(nodes: Sequence[VirtualPartner], share: float, streams: RandomStreams) -> List[str]:
@@ -292,6 +308,23 @@ def fill_finish_lead_stream(node_id: str) -> str:
 def fill_finish_activation_stream(node_id: str) -> str:
     """Named stream of one reserved fill-finish node's activation lag. One draw per node."""
     return f"fill_finish_activation_lag:{node_id}"
+
+
+def fill_finish_reserved_failure_stream(node_id: str) -> str:
+    """Named stream of one reserved fill-finish node's activation-failure draw. One draw per node."""
+    return f"fill_finish_reserved_failure:{node_id}"
+
+
+def reserved_fill_finish_node_fails(node_id: str, probability: float, streams: RandomStreams) -> bool:
+    """Whether reserved ``node_id`` fails to activate under ``probability`` (its own named stream).
+
+    Probability 0 draws nothing and never fails, so an opted-in run at P = 0 is
+    unchanged; probability 1 always fails. The draw nests: a node that fails at
+    one probability fails at every higher one, and keeps its draw across arms.
+    """
+    if not 0.0 <= probability <= 1.0:
+        raise ValueError("the reserved failure probability must be in [0, 1]")
+    return probability > 0.0 and streams.stream(fill_finish_reserved_failure_stream(node_id)).random() < probability
 
 
 def fill_finish_activity_ids(graph: ActivityGraph, resources: Sequence[str]) -> List[str]:
@@ -606,6 +639,7 @@ class _Run:
         self.ff_reservation: Optional[FillFinishReservation] = fill_finish_reservation
         self.ff_reserved = set(fill_finish_reservation.reserved_nodes) if fill_finish_reservation else set()
         self.ff_ready: Dict[str, float] = {}  # node -> day its fill-finish capacity becomes usable (opt-in wait)
+        self.ff_failed: set = set()  # reserved nodes that failed to activate (opt-in failure lever only)
         # Opt-in authorisation step (simulation/twin/authorisation.py); None adds no event.
         self.authorisation = authorisation
         self.dossier_activity = None
@@ -787,10 +821,15 @@ class _Run:
 
         An unreserved node waits an acquisition lead time. A reserved node waits
         an activation lag when that prior is set; otherwise it is usable at once.
+        A reserved node that fails to activate (opt-in failure lever) waits the
+        acquisition lead time like an unreserved node, with no activation lag.
         """
-        if node_id in self.ff_ready:
+        if node_id in self.ff_ready or node_id in self.ff_failed:
             return
-        if node_id in self.ff_reserved:
+        if node_id in self.ff_reserved and reserved_fill_finish_node_fails(
+                node_id, self.ff_reservation.reserved_failure_probability, self.streams):
+            self.ff_failed.add(node_id)
+        if node_id in self.ff_reserved and node_id not in self.ff_failed:
             if self.ff_reservation.activation_lag is None:
                 return
             wait = self.ff_reservation.activation_lag.sample(
@@ -808,8 +847,9 @@ class _Run:
         start = float(day) if self.ff_reservation.clock == "binding" else 0.0
         ready = start + lead
         self.ff_ready[node_id] = ready
+        why = "reserved but failed to activate" if node_id in self.ff_failed else "not pre-reserved"
         self.log(day, "fill_finish_acquisition", node_id,
-                 f"{p.prefix}not pre-reserved: {lead:.2f} d lead time from day {start:g}, usable from day {ready:.2f}")
+                 f"{p.prefix}{why}: {lead:.2f} d lead time from day {start:g}, usable from day {ready:.2f}")
         if ready > day:
             self.push(ready, "fill_finish_ready", node=node_id)
 
@@ -1278,7 +1318,10 @@ class _Run:
                         reason = (f"waiting for fill-finish node {p.ff_node} (contention: running programme "
                                   f"P{self.lot_at_ff[p.ff_node] + 1}'s lot)")
                     elif self.ff_ready.get(p.ff_node, 0.0) > self.twin.until_day:
-                        if p.ff_node in self.ff_reserved:
+                        if p.ff_node in self.ff_failed:
+                            reason = (f"waiting for fill-finish node {p.ff_node} (reserved but failed to "
+                                      f"activate: acquired capacity usable from day {self.ff_ready[p.ff_node]:.1f})")
+                        elif p.ff_node in self.ff_reserved:
                             reason = (f"waiting for fill-finish node {p.ff_node} (reserved: activation lag, "
                                       f"capacity usable from day {self.ff_ready[p.ff_node]:.1f})")
                         else:

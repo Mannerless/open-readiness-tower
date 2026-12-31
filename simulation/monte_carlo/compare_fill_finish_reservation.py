@@ -17,7 +17,11 @@ activation lag for reserved nodes (triangular 7/30/60 days) at 100% and 50%
 reserved, first on the binding clock (switch-on only when the first fill is
 needed: an upper bound) and then on the Day-0 clock (``arrival``: switch-on
 starts at the call-off, in parallel with drug-substance work: the central
-reading of the audited case). Reservation, lead-time and activation-lag draws use their
+reading of the audited case). Last rows sweep the reserved-failure scenario
+lever at 100% reserved (P = 0, 0.1, 0.25): a reserved node fails to activate
+with probability P and then waits the acquisition lead time like an
+unreserved node. No published failure rate was found, so P is an
+uncalibrated what-if, not an estimate. Reservation, lead-time, activation-lag and failure draws use their
 own named streams, so every run shares scenarios, federations and durations;
 the script checks that the replicates match and refuses to report otherwise.
 
@@ -49,31 +53,38 @@ from simulation.register.check import load_register  # noqa: E402
 ARMS_DIR = ROOT / "simulation/fixtures/monte_carlo"
 DEFAULT_ARMS = (ARMS_DIR / "arm_4_nodes.json", ARMS_DIR / "arm_4_plus_20_nodes.json",
                 ARMS_DIR / "arm_4_plus_20_gated.json")
-# (label, reserved share, lead-time clock, activation lag)
-Variant = Union[Tuple[str, float, str], Tuple[str, float, str, bool]]
-VARIANTS: Tuple[Tuple[str, float, str, bool], ...] = (
-    ("reserved 0%", 0.0, "binding", False),
-    ("reserved 50%", 0.5, "binding", False),
-    ("reserved 100%", 1.0, "binding", False),
-    ("reserved 0%, clock Day 0", 0.0, "arrival", False),
-    ("reserved 50%, clock Day 0", 0.5, "arrival", False),
-    ("reserved 100%, activation lag", 1.0, "binding", True),
-    ("reserved 50%, activation lag", 0.5, "binding", True),
-    ("reserved 100%, activation lag, clock Day 0", 1.0, "arrival", True),
-    ("reserved 50%, activation lag, clock Day 0", 0.5, "arrival", True),
+# (label, reserved share, lead-time clock, activation lag, reserved-failure probability)
+Variant = Union[Tuple[str, float, str], Tuple[str, float, str, bool], Tuple[str, float, str, bool, float]]
+VARIANTS: Tuple[Tuple[str, float, str, bool, float], ...] = (
+    ("reserved 0%", 0.0, "binding", False, 0.0),
+    ("reserved 50%", 0.5, "binding", False, 0.0),
+    ("reserved 100%", 1.0, "binding", False, 0.0),
+    ("reserved 0%, clock Day 0", 0.0, "arrival", False, 0.0),
+    ("reserved 50%, clock Day 0", 0.5, "arrival", False, 0.0),
+    ("reserved 100%, activation lag", 1.0, "binding", True, 0.0),
+    ("reserved 50%, activation lag", 0.5, "binding", True, 0.0),
+    ("reserved 100%, activation lag, clock Day 0", 1.0, "arrival", True, 0.0),
+    ("reserved 50%, activation lag, clock Day 0", 0.5, "arrival", True, 0.0),
+    ("reserved 100%, failure P=0 (what-if)", 1.0, "binding", False, 0.0),
+    ("reserved 100%, failure P=0.1 (what-if)", 1.0, "binding", False, 0.1),
+    ("reserved 100%, failure P=0.25 (what-if)", 1.0, "binding", False, 0.25),
 )
 NOTICE = ("Synthetic, illustrative and uncalibrated. The default treats every fill-finish node as pre-reserved and "
           "immediately usable; the variants make unreserved fill-finish capacity wait an acquisition lead time, and "
           "the activation-lag rows make reserved capacity wait a switch-on lag (opt-in priors from grey literature, "
-          "docs/literature-priors.md). Not a forecast, not real capacity, authorizes nothing.")
+          "docs/literature-priors.md); the failure rows are an uncalibrated what-if lever (no published failure "
+          "rate was found), not an estimate. Not a forecast, not real capacity, authorizes nothing.")
 
 
-def _unpack(variant: Variant) -> Tuple[str, float, str, bool]:
+def _unpack(variant: Variant) -> Tuple[str, float, str, bool, float]:
     if len(variant) == 3:
         label, share, clock = variant
-        return label, share, clock, False
-    label, share, clock, lag = variant
-    return label, share, clock, lag
+        return label, share, clock, False, 0.0
+    if len(variant) == 4:
+        label, share, clock, lag = variant
+        return label, share, clock, lag, 0.0
+    label, share, clock, lag, failure = variant
+    return label, share, clock, lag, failure
 
 
 def _fingerprint(arm_report: dict) -> List[list]:
@@ -89,6 +100,9 @@ def summarise(arm_report: dict, primary: str) -> dict:
     if "fill_finish_reservation" in m:
         out["share_bound_node_reserved"] = m["fill_finish_reservation"]["share_bound_node_reserved"]
         out["reserved_nodes_mean"] = m["fill_finish_reservation"]["reserved_nodes"]["mean"]
+        if "share_bound_node_failed_activation" in m["fill_finish_reservation"]:
+            out["share_bound_node_failed_activation"] = \
+                m["fill_finish_reservation"]["share_bound_node_failed_activation"]
     return out
 
 
@@ -113,9 +127,9 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
     replicates = base["config"]["replicates_run"]
     reports: Dict[str, dict] = {}
     unpacked = [_unpack(v) for v in variants]
-    for label, share, clock, lag in unpacked:
+    for label, share, clock, lag, failure in unpacked:
         update = dict(fill_finish_reserved_share=share, fill_finish_lead_time_clock=clock,
-                      fill_finish_activation_lag=lag)
+                      fill_finish_activation_lag=lag, fill_finish_reserved_failure=failure or None)
         opted = [ArmConfig.model_validate(dict(a.model_dump(), **update)) for a in arms]
         reports[label] = run_experiment(opted, base_seed, replicates, sampling=sampling, early_stop=False,
                                         register=register)[0]
@@ -129,7 +143,7 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
     for i, arm in enumerate(arms):
         b_report = base["arms"][i]
         entry = {"default": summarise(b_report, primary)}
-        for label, _, _, _ in unpacked:
+        for label, _, _, _, _ in unpacked:
             o_report = reports[label]["arms"][i]
             entry[label] = dict(summarise(o_report, primary), versus_default=paired(b_report, o_report, primary))
         results[arm.name] = entry
@@ -147,14 +161,16 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
             "common_random_numbers": True,
             "fill_finish_reservation": first["fill_finish_reservation"],
             "variants": [{"label": label, "fill_finish_reserved_share": share, "fill_finish_lead_time_clock": clock,
-                          "fill_finish_activation_lag": lag}
-                         for label, share, clock, lag in unpacked],
+                          "fill_finish_activation_lag": lag, "fill_finish_reserved_failure": failure}
+                         for label, share, clock, lag, failure in unpacked],
             "variant_definition": ("each fill-finish node pre-reserved independently with the variant's share; an "
                                    "unreserved bound node is usable only after its sampled acquisition lead time, "
                                    "counted from binding (the fill step being ready) or from Day 0; a reserved "
                                    "bound node is usable at once unless the activation lag is on, in which case it "
-                                   "waits its sampled activation lag on the same clock; paired differences are "
-                                   "other minus default"),
+                                   "waits its sampled activation lag on the same clock; with a reserved-failure "
+                                   "probability P above 0 a reserved node fails to activate with probability P "
+                                   "(uncalibrated what-if, no published rate) and waits the acquisition lead time "
+                                   "like an unreserved node; paired differences are other minus default"),
         },
         "confidence": base["confidence"],
         "results": results,

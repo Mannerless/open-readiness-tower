@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Add an opt-in reserved-failure scenario lever for fill-finish capacity
+  reserved in advance (`FillFinishReservation.reserved_failure_probability`
+  in `simulation/twin/des.py`; arm field `fill_finish_reserved_failure`;
+  `run_mc.py --fill-finish-reserved-failure P`). Each reserved node fails to
+  activate with probability P (one draw per node from
+  `fill_finish_reserved_failure:<node>`) and then waits the acquisition lead
+  time like an unreserved node, with no activation lag, so P = 1 at 100%
+  reserved matches the 0%-reserved run. The registered default is 0
+  (`fill_finish_reservation.reserved_failure_probability`, one new
+  `uncalibrated` entry); no published failure rate was found, so any
+  non-zero P is an uncalibrated what-if, not an estimate
+  (`docs/literature-priors.md` section 4). Without a reserved share every
+  node is treated as reserved. When a failed node's wait delays the first
+  fill, the static critical path includes `fill_finish_acquisition`.
+  `compare_fill_finish_reservation.py` sweeps P = 0, 0.1 and 0.25 at 100%
+  reserved (seed 7, 224 replicates): P = 0 matches the default; P = 0.25
+  moves the first-GMP-lot p50 to 85.645 / 87.019 / 87.177 days and the
+  100-day share to 0.6195 / 0.6605 / 0.647. Off by default: default runs,
+  `report.html` and published artefacts are unchanged; default `report.json`
+  differs only in the embedded register digest, because the register gained
+  an entry. (#113)
 - Explain a pending authorisation in the horizon blockers (#106). With the
   opt-in authorisation step on and `days_to_authorisation` not reached by the
   horizon, the timeline's blockers gain one `authorisation:` line naming the
