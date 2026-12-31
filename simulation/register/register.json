@@ -2166,7 +2166,7 @@
     {
       "id": "fill_finish_reservation.acquisition_lead_time_days",
       "kind": "fill_finish_reservation",
-      "source": "Opt-in prior of the fill-finish acquisition lead time for capacity not reserved in advance (simulation/fixtures/fill_finish_reservation.json), used only when a run sets a reserved share of fill-finish capacity. Rationale and published grey-literature sources: docs/literature-priors.md section 4. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
+      "source": "Opt-in priors of fill-finish waits before a first fill (simulation/fixtures/fill_finish_reservation.json): acquisition lead time for capacity not reserved in advance, used when a run sets a reserved share; activation lag for reserved capacity, used when a run sets --fill-finish-activation-lag; registered default 0 of the reserved-failure scenario lever, whose non-zero values a run sets with --fill-finish-reserved-failure; registered default 0 of the reserved-backup mitigation lever, whose non-zero values a run sets with --fill-finish-reserved-backups. Rationale and published sources: docs/literature-priors.md section 4; no published reserved-failure rate was found, so non-zero values are an uncalibrated what-if, not an estimate. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
       "calibration": "uncalibrated",
       "calibration_reference": null,
       "value_sha256": "5cb26fdac72ab7ebef7250413daf9146ba56d97f653527be0bd32bcef4f5e558"
@@ -2174,15 +2174,23 @@
     {
       "id": "fill_finish_reservation.activation_lag_days",
       "kind": "fill_finish_reservation",
-      "source": "Opt-in prior of the fill-finish activation lag for capacity reserved in advance (simulation/fixtures/fill_finish_reservation.json), used only when a run sets --fill-finish-activation-lag. Rationale and published source: docs/literature-priors.md section 4 (National Audit Office (2020), HC 1071, pp. 28 and 30). Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
+      "source": "Opt-in priors of fill-finish waits before a first fill (simulation/fixtures/fill_finish_reservation.json): acquisition lead time for capacity not reserved in advance, used when a run sets a reserved share; activation lag for reserved capacity, used when a run sets --fill-finish-activation-lag; registered default 0 of the reserved-failure scenario lever, whose non-zero values a run sets with --fill-finish-reserved-failure; registered default 0 of the reserved-backup mitigation lever, whose non-zero values a run sets with --fill-finish-reserved-backups. Rationale and published sources: docs/literature-priors.md section 4; no published reserved-failure rate was found, so non-zero values are an uncalibrated what-if, not an estimate. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
       "calibration": "uncalibrated",
       "calibration_reference": null,
       "value_sha256": "be538c66e775e3b1e1bb0bbf54562de2de16d46ea322d1d902cf0070fa2c5b7c"
     },
     {
+      "id": "fill_finish_reservation.reserved_backups",
+      "kind": "fill_finish_reservation",
+      "source": "Opt-in priors of fill-finish waits before a first fill (simulation/fixtures/fill_finish_reservation.json): acquisition lead time for capacity not reserved in advance, used when a run sets a reserved share; activation lag for reserved capacity, used when a run sets --fill-finish-activation-lag; registered default 0 of the reserved-failure scenario lever, whose non-zero values a run sets with --fill-finish-reserved-failure; registered default 0 of the reserved-backup mitigation lever, whose non-zero values a run sets with --fill-finish-reserved-backups. Rationale and published sources: docs/literature-priors.md section 4; no published reserved-failure rate was found, so non-zero values are an uncalibrated what-if, not an estimate. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
+      "calibration": "uncalibrated",
+      "calibration_reference": null,
+      "value_sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
       "id": "fill_finish_reservation.reserved_failure_probability",
       "kind": "fill_finish_reservation",
-      "source": "Opt-in priors of fill-finish waits before a first fill (simulation/fixtures/fill_finish_reservation.json): acquisition lead time for capacity not reserved in advance, used when a run sets a reserved share; activation lag for reserved capacity, used when a run sets --fill-finish-activation-lag; registered default 0 of the reserved-failure scenario lever, whose non-zero values a run sets with --fill-finish-reserved-failure. Rationale and published sources: docs/literature-priors.md section 4; no published reserved-failure rate was found, so non-zero values are an uncalibrated what-if, not an estimate. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
+      "source": "Opt-in priors of fill-finish waits before a first fill (simulation/fixtures/fill_finish_reservation.json): acquisition lead time for capacity not reserved in advance, used when a run sets a reserved share; activation lag for reserved capacity, used when a run sets --fill-finish-activation-lag; registered default 0 of the reserved-failure scenario lever, whose non-zero values a run sets with --fill-finish-reserved-failure; registered default 0 of the reserved-backup mitigation lever, whose non-zero values a run sets with --fill-finish-reserved-backups. Rationale and published sources: docs/literature-priors.md section 4; no published reserved-failure rate was found, so non-zero values are an uncalibrated what-if, not an estimate. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
       "calibration": "uncalibrated",
       "calibration_reference": null,
       "value_sha256": "8aed642bf5118b9d3c859bd4be35ecac75b6e873cce34e7b6f554b06f75550d7"

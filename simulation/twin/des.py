@@ -121,7 +121,11 @@ Critical-path activities from an ``ActivityGraph`` run over the clock:
   ``fill_finish_reserved_failure:<node>``; registered default 0, uncalibrated,
   a scenario lever, not an estimated rate) and then behaves like an
   unreserved node: it waits the acquisition lead time on the same clock, and
-  no activation lag is drawn for it. The fill step waits for either wait;
+  no activation lag is drawn for it. With ``reserved_backups`` above 0, up to
+  that many other reserved nodes are tried first, in binding order, each with
+  its own failure draw (and activation lag when that lever is on); only when
+  every backup also fails, or none is available, does the bound node wait the
+  lead time. The fill step waits for either wait;
   follow-on lots come after
   the first fill, so they are never delayed by it. Binding then prefers
   reserved nodes after attested status. When a wait delays the first fill,
@@ -244,6 +248,10 @@ class FillFinishReservationConfig(_Strict):
     fails to activate; a run sets its own value with an arm's
     ``fill_finish_reserved_failure``. No published failure rate was found, so
     any non-zero value is an uncalibrated what-if, not an estimate.
+    ``reserved_backups`` is the registered default (0: off) of how many other
+    reserved nodes a run may try when the bound one fails to activate; a run
+    sets its own value with an arm's ``fill_finish_reserved_backups``. It is a
+    mitigation lever for the failure what-if, not a measured quantity.
     """
 
     schema_version: Literal[1] = 1
@@ -252,6 +260,7 @@ class FillFinishReservationConfig(_Strict):
     acquisition_lead_time_days: BaseDist
     activation_lag_days: BaseDist
     reserved_failure_probability: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
+    reserved_backups: int = Field(default=0, ge=0)
 
 
 def load_fill_finish_reservation_config(path: Path = DEFAULT_FF_RESERVATION_CONFIG) -> FillFinishReservationConfig:
@@ -267,7 +276,10 @@ class FillFinishReservation(_Strict):
     With ``reserved_failure_probability`` above 0 a reserved node first draws
     once from ``fill_finish_reserved_failure:<node>``; below the probability
     it fails to activate and waits the acquisition lead time exactly like an
-    unreserved node (no activation lag). Any
+    unreserved node (no activation lag), unless ``reserved_backups`` is above
+    0: then up to that many other reserved nodes are tried first, in binding
+    order, each with its own failure draw and, when set, activation lag, and
+    the programme rebinds to the first that activates. Any
     other fill-finish node, once bound, is usable only after a lead time drawn
     from ``lead_time`` on the stream ``fill_finish_lead_time:<node>``. The clock
     starts when the node is first bound (``binding``: the programme starts the
@@ -280,6 +292,7 @@ class FillFinishReservation(_Strict):
     clock: FillFinishLeadTimeClock = "binding"
     activation_lag: Optional[BaseDist] = None
     reserved_failure_probability: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
+    reserved_backups: int = Field(default=0, ge=0)
 
 
 def reserved_fill_finish_nodes(nodes: Sequence[VirtualPartner], share: float, streams: RandomStreams) -> List[str]:
@@ -804,45 +817,48 @@ class _Run:
         def unreserved(n):
             return int(self.ff_reservation is not None and n not in self.ff_reserved)
         if self.lot_fill_finish_contention:
-            p.ff_node = sorted(free, key=lambda n: (
+            ordered = sorted(free, key=lambda n: (
                 STATUS_RANK[self.attested[n].status], unreserved(n), int(self.held_by_other(self.lot_at_ff, n, p)), n
-            ))[0]
+            ))
         else:
-            p.ff_node = sorted(free, key=lambda n: (STATUS_RANK[self.attested[n].status], unreserved(n), n))[0]
+            ordered = sorted(free, key=lambda n: (STATUS_RANK[self.attested[n].status], unreserved(n), n))
+        p.ff_node = ordered[0]
         self.ff_holder[p.ff_node] = p.index
         self.log(day, "fill_finish_binding", p.ff_node,
                  f"{p.prefix}chosen on attested status {self.attested[p.ff_node].status}")
         if self.ff_reservation is not None:
-            self.acquire_fill_finish(p, p.ff_node, day)
+            bound = self.acquire_fill_finish(p, p.ff_node, day, ordered)
+            if bound != p.ff_node:  # a reserved backup activated in the bound node's place
+                self.ff_holder.pop(p.ff_node, None)
+                p.ff_node = bound
+                self.ff_holder[p.ff_node] = p.index
         return p.ff_node
 
-    def acquire_fill_finish(self, p: _Programme, node_id: str, day) -> None:
+    def acquire_fill_finish(self, p: _Programme, node_id: str, day,
+                            ordered: Sequence[str] = ()) -> str:
         """Opt-in: start a fill-finish node's wait before its first fill (once per node).
 
         An unreserved node waits an acquisition lead time. A reserved node waits
         an activation lag when that prior is set; otherwise it is usable at once.
         A reserved node that fails to activate (opt-in failure lever) waits the
-        acquisition lead time like an unreserved node, with no activation lag.
+        acquisition lead time like an unreserved node, with no activation lag,
+        unless reserved backups are on: then up to that many other reserved
+        nodes from ``ordered`` (binding order) are tried first, each with its
+        own failure draw and, when set, activation lag, and the first that
+        activates is returned as the node to bind. With no backup left, the
+        bound node waits the lead time as before. Returns the bound node.
         """
         if node_id in self.ff_ready or node_id in self.ff_failed:
-            return
+            return node_id
         if node_id in self.ff_reserved and reserved_fill_finish_node_fails(
                 node_id, self.ff_reservation.reserved_failure_probability, self.streams):
             self.ff_failed.add(node_id)
+            backup = self.try_reserved_backups(p, node_id, day, ordered)
+            if backup is not None:
+                return backup
         if node_id in self.ff_reserved and node_id not in self.ff_failed:
-            if self.ff_reservation.activation_lag is None:
-                return
-            wait = self.ff_reservation.activation_lag.sample(
-                self.streams.stream(fill_finish_activation_stream(node_id)))
-            start = float(day) if self.ff_reservation.clock == "binding" else 0.0
-            ready = start + wait
-            self.ff_ready[node_id] = ready
-            self.log(day, "fill_finish_activation", node_id,
-                     f"{p.prefix}reserved: {wait:.2f} d activation lag from day {start:g}, "
-                     f"usable from day {ready:.2f}")
-            if ready > day:
-                self.push(ready, "fill_finish_ready", node=node_id)
-            return
+            self.activate_reserved(p, node_id, day)
+            return node_id
         lead = self.ff_reservation.lead_time.sample(self.streams.stream(fill_finish_lead_stream(node_id)))
         start = float(day) if self.ff_reservation.clock == "binding" else 0.0
         ready = start + lead
@@ -852,6 +868,60 @@ class _Run:
                  f"{p.prefix}{why}: {lead:.2f} d lead time from day {start:g}, usable from day {ready:.2f}")
         if ready > day:
             self.push(ready, "fill_finish_ready", node=node_id)
+        return node_id
+
+    def activate_reserved(self, p: _Programme, node_id: str, day) -> None:
+        """Opt-in: a reserved node that activates waits its activation lag, when that prior is set."""
+        if self.ff_reservation.activation_lag is None or node_id in self.ff_ready:
+            return
+        wait = self.ff_reservation.activation_lag.sample(
+            self.streams.stream(fill_finish_activation_stream(node_id)))
+        start = float(day) if self.ff_reservation.clock == "binding" else 0.0
+        ready = start + wait
+        self.ff_ready[node_id] = ready
+        self.log(day, "fill_finish_activation", node_id,
+                 f"{p.prefix}reserved: {wait:.2f} d activation lag from day {start:g}, "
+                 f"usable from day {ready:.2f}")
+        if ready > day:
+            self.push(ready, "fill_finish_ready", node=node_id)
+
+    def try_reserved_backups(self, p: _Programme, failed_node: str, day,
+                             ordered: Sequence[str]) -> Optional[str]:
+        """Opt-in mitigation: try other reserved nodes when the bound one fails to activate.
+
+        Up to ``reserved_backups`` reserved nodes from ``ordered`` (binding
+        order, skipping the failed node, nodes held by another programme and
+        nodes already known to have failed) are tried in turn. Each draws its
+        own failure outcome from ``fill_finish_reserved_failure:<node>``; a node
+        already activated for an earlier programme needs no draw. The first
+        that activates is logged as the backup and returned, with its
+        activation lag started when that lever is on. None when backups are
+        off, unavailable, or every one tried also fails.
+        """
+        backups = self.ff_reservation.reserved_backups
+        if not backups:
+            return None
+        tried = 0
+        for candidate in ordered:
+            if tried >= backups:
+                break
+            if (candidate == failed_node or candidate not in self.ff_reserved
+                    or candidate in self.ff_failed
+                    or self.held_by_other(self.ff_holder, candidate, p)):
+                continue
+            tried += 1
+            if candidate not in self.ff_ready and reserved_fill_finish_node_fails(
+                    candidate, self.ff_reservation.reserved_failure_probability, self.streams):
+                self.ff_failed.add(candidate)
+                self.log(day, "fill_finish_backup_failed", candidate,
+                         f"{p.prefix}reserved backup for {failed_node} also failed to activate")
+                continue
+            self.log(day, "fill_finish_backup", candidate,
+                     f"{p.prefix}reserved backup activated in place of {failed_node}, "
+                     f"which failed to activate")
+            self.activate_reserved(p, candidate, day)
+            return candidate
+        return None
 
     def duration(self, p: _Programme, activity: Activity, node_id: Optional[str]) -> float:
         """Sampled duration; ``node_id`` is the drug-substance site whose tech-transfer speed scales it.
