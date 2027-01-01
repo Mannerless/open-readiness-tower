@@ -376,7 +376,21 @@ results exchanged instead of proprietary source documents.
   compare script; no cost of holding them is modelled, and a
   backup is only available where another reserved node is eligible and not
   held by another programme. At N = 0 nothing is drawn or added; the
-  comparison also sweeps 1 and 2 backups at P = 0.1 and 0.25.
+  comparison also sweeps 1 and 2 backups at P = 0.1 and 0.25. A fifth
+  opt-in, the arm field `fill_finish_reserved_common_cause` or `run_mc.py
+  --fill-finish-reserved-common-cause Q`, is the correlated-failure
+  what-if: groups are by illustrative region only, and a reserved node
+  fails if its region's common-cause draw fails (probability Q, one draw
+  per region from `fill_finish_reserved_common_cause:<region>`) or its own
+  per-node draw fails (P), so a primary and a backup in the same region
+  share the common cause and backups in another region do not (registered
+  default 0, `fill_finish_reservation.reserved_common_cause_probability`,
+  uncalibrated; Q is a what-if, not an estimate). At Q = 0 nothing extra
+  is drawn or added; at Q = 1 with every backup in the primary's region,
+  backups recover nothing. Correlated rows keep the option-D count with
+  the suffix "(what-if; correlated failures Q=<q>; spare-reservation cost
+  not modelled)" from the same label function; the comparison also sweeps
+  Q = 0, 0.25, 0.5, 1 at P = 0.25 with 2 backups.
 - Opt-in site-licensure step (`simulation/twin/site_licensure.py`, inputs in
   `simulation/fixtures/site_licensure_step.json`; `run_mc.py
   --site-licensure-step`, an arm's `site_licensure_step`, or

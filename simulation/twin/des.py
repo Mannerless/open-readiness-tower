@@ -121,7 +121,15 @@ Critical-path activities from an ``ActivityGraph`` run over the clock:
   ``fill_finish_reserved_failure:<node>``; registered default 0, uncalibrated,
   a scenario lever, not an estimated rate) and then behaves like an
   unreserved node: it waits the acquisition lead time on the same clock, and
-  no activation lag is drawn for it. With ``reserved_backups`` above 0, up to
+  no activation lag is drawn for it. With
+  ``reserved_common_cause_probability`` Q above 0, failures can also share a
+  cause by illustrative region only: a reserved node fails if its region's
+  common-cause draw fails (probability Q, one draw per region from
+  ``fill_finish_reserved_common_cause:<region>``) or its own per-node draw
+  fails (P); a primary and a backup in the same region share the common
+  cause, backups in another region do not. Q is likewise an uncalibrated
+  what-if (registered default 0); at Q = 0 nothing extra is drawn. With
+  ``reserved_backups`` above 0, up to
   that many other reserved nodes are tried first, in binding order, each with
   its own failure draw (and activation lag when that lever is on); only when
   every backup also fails, or none is available, does the bound node wait the
@@ -252,6 +260,12 @@ class FillFinishReservationConfig(_Strict):
     reserved nodes a run may try when the bound one fails to activate; a run
     sets its own value with an arm's ``fill_finish_reserved_backups``. It is a
     mitigation lever for the failure what-if, not a measured quantity.
+    ``reserved_common_cause_probability`` is the registered default (0: off)
+    of the correlated-failure what-if Q: a reserved node fails if its
+    illustrative region's common-cause draw fails (probability Q, one draw
+    per region) or its own per-node draw fails (P); a run sets its own value
+    with an arm's ``fill_finish_reserved_common_cause``. No published rate
+    was found, so any non-zero Q is an uncalibrated what-if, not an estimate.
     """
 
     schema_version: Literal[1] = 1
@@ -261,6 +275,7 @@ class FillFinishReservationConfig(_Strict):
     activation_lag_days: BaseDist
     reserved_failure_probability: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
     reserved_backups: int = Field(default=0, ge=0)
+    reserved_common_cause_probability: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
 
 
 def load_fill_finish_reservation_config(path: Path = DEFAULT_FF_RESERVATION_CONFIG) -> FillFinishReservationConfig:
@@ -279,7 +294,13 @@ class FillFinishReservation(_Strict):
     unreserved node (no activation lag), unless ``reserved_backups`` is above
     0: then up to that many other reserved nodes are tried first, in binding
     order, each with its own failure draw and, when set, activation lag, and
-    the programme rebinds to the first that activates. Any
+    the programme rebinds to the first that activates. With
+    ``reserved_common_cause_probability`` Q above 0 a reserved node fails if
+    its illustrative region's common-cause draw fails (probability Q, one
+    draw per region from ``fill_finish_reserved_common_cause:<region>``) or
+    its own per-node draw fails (P), so a primary and a backup in the same
+    region share the common cause and backups in another region do not; Q is
+    an uncalibrated what-if, and at Q = 0 nothing extra is drawn. Any
     other fill-finish node, once bound, is usable only after a lead time drawn
     from ``lead_time`` on the stream ``fill_finish_lead_time:<node>``. The clock
     starts when the node is first bound (``binding``: the programme starts the
@@ -293,6 +314,7 @@ class FillFinishReservation(_Strict):
     activation_lag: Optional[BaseDist] = None
     reserved_failure_probability: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
     reserved_backups: int = Field(default=0, ge=0)
+    reserved_common_cause_probability: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
 
 
 def reserved_fill_finish_nodes(nodes: Sequence[VirtualPartner], share: float, streams: RandomStreams) -> List[str]:
@@ -328,16 +350,54 @@ def fill_finish_reserved_failure_stream(node_id: str) -> str:
     return f"fill_finish_reserved_failure:{node_id}"
 
 
-def reserved_fill_finish_node_fails(node_id: str, probability: float, streams: RandomStreams) -> bool:
-    """Whether reserved ``node_id`` fails to activate under ``probability`` (its own named stream).
+def fill_finish_reserved_common_cause_stream(region: str) -> str:
+    """Named stream of one illustrative region's common-cause draw. One draw per region."""
+    return f"fill_finish_reserved_common_cause:{region}"
 
-    Probability 0 draws nothing and never fails, so an opted-in run at P = 0 is
-    unchanged; probability 1 always fails. The draw nests: a node that fails at
-    one probability fails at every higher one, and keeps its draw across arms.
+
+def reserved_region_common_cause_fails(region: str, probability: float, streams: RandomStreams) -> bool:
+    """Whether ``region``'s common cause fails under Q ``probability`` (its own named stream).
+
+    Probability 0 draws nothing and never fails, so an opted-in run at Q = 0
+    is unchanged; probability 1 always fails. The draw nests across Q: a
+    region that fails at one Q fails at every higher one, and keeps its draw
+    across arms. Groups are by illustrative region only.
+    """
+    if not 0.0 <= probability <= 1.0:
+        raise ValueError("the reserved common-cause probability must be in [0, 1]")
+    # The region's one draw, read from a fresh stream so every node in the
+    # region sees the same value however often it is asked (the shared
+    # stream would advance and give each node a different draw).
+    draw = RandomStreams(streams.base_seed, streams.replicate).stream(
+        fill_finish_reserved_common_cause_stream(region)).random()
+    return probability > 0.0 and draw < probability
+
+
+def reserved_fill_finish_node_fails(node_id: str, probability: float, streams: RandomStreams,
+                                    region: Optional[str] = None,
+                                    common_cause_probability: float = 0.0) -> bool:
+    """Whether reserved ``node_id`` fails to activate (its own named stream).
+
+    A reserved node fails if its illustrative region's common-cause draw
+    fails (probability Q, ``common_cause_probability``, one draw per region
+    from ``fill_finish_reserved_common_cause:<region>``) or its own per-node
+    draw fails (probability P, ``probability``, from
+    ``fill_finish_reserved_failure:<node>``). A primary and a backup in the
+    same region share the common cause; backups in another region do not.
+    Both probabilities are uncalibrated what-ifs, not estimates. Probability
+    0 draws nothing and never fails, so an opted-in run at P = 0 and Q = 0 is
+    unchanged; probability 1 always fails. Each draw nests: a node (or
+    region) that fails at one probability fails at every higher one, and
+    keeps its draw across arms.
     """
     if not 0.0 <= probability <= 1.0:
         raise ValueError("the reserved failure probability must be in [0, 1]")
-    return probability > 0.0 and streams.stream(fill_finish_reserved_failure_stream(node_id)).random() < probability
+    if common_cause_probability and region is None:
+        raise ValueError("a common-cause probability needs the node's illustrative region")
+    common = region is not None and reserved_region_common_cause_fails(
+        region, common_cause_probability, streams)
+    own = probability > 0.0 and streams.stream(fill_finish_reserved_failure_stream(node_id)).random() < probability
+    return common or own
 
 
 def fill_finish_activity_ids(graph: ActivityGraph, resources: Sequence[str]) -> List[str]:
@@ -851,7 +911,9 @@ class _Run:
         if node_id in self.ff_ready or node_id in self.ff_failed:
             return node_id
         if node_id in self.ff_reserved and reserved_fill_finish_node_fails(
-                node_id, self.ff_reservation.reserved_failure_probability, self.streams):
+                node_id, self.ff_reservation.reserved_failure_probability, self.streams,
+                region=self.nodes[node_id].region,
+                common_cause_probability=self.ff_reservation.reserved_common_cause_probability):
             self.ff_failed.add(node_id)
             backup = self.try_reserved_backups(p, node_id, day, ordered)
             if backup is not None:
@@ -892,7 +954,10 @@ class _Run:
         Up to ``reserved_backups`` reserved nodes from ``ordered`` (binding
         order, skipping the failed node, nodes held by another programme and
         nodes already known to have failed) are tried in turn. Each draws its
-        own failure outcome from ``fill_finish_reserved_failure:<node>``; a node
+        own failure outcome from ``fill_finish_reserved_failure:<node>``, plus
+        its illustrative region's common-cause draw when Q is above 0 (so a
+        same-region backup shares the primary's common cause and an
+        other-region backup does not); a node
         already activated for an earlier programme needs no draw. The first
         that activates is logged as the backup and returned, with its
         activation lag started when that lever is on. None when backups are
@@ -911,7 +976,9 @@ class _Run:
                 continue
             tried += 1
             if candidate not in self.ff_ready and reserved_fill_finish_node_fails(
-                    candidate, self.ff_reservation.reserved_failure_probability, self.streams):
+                    candidate, self.ff_reservation.reserved_failure_probability, self.streams,
+                    region=self.nodes[candidate].region,
+                    common_cause_probability=self.ff_reservation.reserved_common_cause_probability):
                 self.ff_failed.add(candidate)
                 self.log(day, "fill_finish_backup_failed", candidate,
                          f"{p.prefix}reserved backup for {failed_node} also failed to activate")
