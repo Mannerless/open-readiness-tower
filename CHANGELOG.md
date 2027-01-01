@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+- Add an opt-in correlated-failure common-cause what-if for reserved
+  fill-finish backups (`FillFinishReservation.reserved_common_cause_probability`
+  in `simulation/twin/des.py`; arm field `fill_finish_reserved_common_cause`;
+  `run_mc.py --fill-finish-reserved-common-cause Q`). Groups are by
+  illustrative region only: a reserved node fails if its region's
+  common-cause draw fails (probability Q, one draw per region from
+  `fill_finish_reserved_common_cause:<region>`) or its own per-node draw
+  fails (P), so a primary and a backup in the same region share the common
+  cause and backups in another region do not. The registered default is 0
+  (`fill_finish_reservation.reserved_common_cause_probability`, one new
+  `uncalibrated` entry); no published rate was found, so any non-zero Q is
+  an uncalibrated what-if, not an estimate
+  (`docs/literature-priors.md` section 4). At Q = 0 nothing extra is drawn
+  or added; at Q = 1 with every backup in the primary's region, backups
+  recover nothing (test-checked); the draws nest across Q as they do across
+  P. Correlated backup rows keep the option-D spare count and carry the
+  suffix "(what-if; correlated failures Q=<q>; spare-reservation cost not
+  modelled)" from the same label function, independent rows unchanged.
+  `compare_fill_finish_reservation.py` also sweeps Q = 0, 0.25, 0.5, 1 at
+  P = 0.25 with 2 backups (seed 7, 224 replicates): the mean first-lot slip at P = 0.25 with 2 backups rises from +1.9-2.0 days at Q = 0 (identical to the independent row) to +8.0-9.7 at Q = 0.25, +20.1-23.8 at Q = 0.5 and +67.2-69.7 at Q = 1 (every region fails, matching the 0%-reserved slip). Off by
+  default: default `report.json` differs only in the embedded register
+  digest. (#166.)
+- Add an opt-in reserved-backup mitigation for the reserved-failure
+  scenario lever below (`FillFinishReservation.reserved_backups` in
+  `simulation/twin/des.py`; arm field `fill_finish_reserved_backups`;
+  `run_mc.py --fill-finish-reserved-backups N`, which needs the failure
+  lever above 0). When the bound reserved node fails to activate, up to N
+  other reserved nodes are tried first, in binding order, each with its own
+  failure draw and, when set, activation lag; the programme rebinds to the
+  first that activates, and only when every backup also fails, or none is
+  available, does it wait the acquisition lead time. The registered default
+  is 0 (`fill_finish_reservation.reserved_backups`, one new `uncalibrated`
+  entry); it is a scenario lever stacked on the failure what-if and assumes
+  independent per-node failures. The spare reservations are counted, not
+  priced (option D, #163): backup rows report `spare_reservations_held`
+  (= N) and mean `spare_reserved_node_days_unused` from day 0 (reserved
+  capacity is held from the start of the run) to the first fill (or the
+  horizon), every backup row label carries the suffix
+  "(what-if; independent failures; spare-reservation cost not modelled)"
+  from one label function in `compare_fill_finish_reservation.py`, and no
+  cost of holding the spare reservations is modelled
+  (`docs/literature-priors.md` section 4).
+  `compare_fill_finish_reservation.py` also sweeps 1 and 2 backups at
+  P = 0.1 and 0.25 (seed 7, 224 replicates): one backup cuts the mean
+  first-lot slip from +5.6-5.8 to +0-0.5 days at P = 0.1 and from
+  +12.3-12.8 to +2.4-2.9 days at P = 0.25; a second backup leaves 0 and
+  +1.9-2.0 days respectively. Off by default: at N = 0 nothing is drawn or
+  added, and default `report.json` differs from the failure-lever branch
+  only in the embedded register digest. (Follow-up to #113.) Contributed by
+  @Mannerless in #161 (#163), thank you.
 - Add an opt-in reserved-failure scenario lever for fill-finish capacity
   reserved in advance (`FillFinishReservation.reserved_failure_probability`
   in `simulation/twin/des.py`; arm field `fill_finish_reserved_failure`;
@@ -22,7 +72,7 @@
   100-day share to 0.6195 / 0.6605 / 0.647. Off by default: default runs,
   `report.html` and published artefacts are unchanged; default `report.json`
   differs only in the embedded register digest, because the register gained
-  an entry. (#113)
+  an entry. Contributed by @Mannerless in #159 (#113), thank you.
 - Explain a pending authorisation in the horizon blockers (#106). With the
   opt-in authorisation step on and `days_to_authorisation` not reached by the
   horizon, the timeline's blockers gain one `authorisation:` line naming the

@@ -21,7 +21,23 @@ reading of the audited case). Last rows sweep the reserved-failure scenario
 lever at 100% reserved (P = 0, 0.1, 0.25): a reserved node fails to activate
 with probability P and then waits the acquisition lead time like an
 unreserved node. No published failure rate was found, so P is an
-uncalibrated what-if, not an estimate. Reservation, lead-time, activation-lag and failure draws use their
+uncalibrated what-if, not an estimate. Further rows add the opt-in
+reserved-backup mitigation at the same P values (1 and 2 backups): when the
+bound reserved node fails, that many other reserved nodes are tried first,
+each with its own failure draw, before the acquisition lead time. The spare
+reservations are counted, not priced (option D, #163): each backup row
+reports ``spare_reservations_held`` (= N) and the mean
+``spare_reserved_node_days_unused`` from day 0 (reserved capacity is held
+from the start of the run) to the first fill (or the horizon), and its
+label states that the spare-reservation cost is not
+modelled and that failures are assumed independent. Last rows sweep the
+correlated-failure common-cause what-if Q = 0, 0.25, 0.5, 1 at P = 0.25
+with 2 backups: groups are by illustrative region only, a reserved node
+fails if its region's common-cause draw fails (probability Q, one draw per
+region) or its own per-node draw fails (P), so a primary and a backup in
+the same region share the common cause and backups in another region do
+not; their labels state Q and that the spare-reservation cost is not
+modelled. Q is uncalibrated, not an estimate. Reservation, lead-time, activation-lag and failure draws use their
 own named streams, so every run shares scenarios, federations and durations;
 the script checks that the replicates match and refuses to report otherwise.
 
@@ -53,38 +69,75 @@ from simulation.register.check import load_register  # noqa: E402
 ARMS_DIR = ROOT / "simulation/fixtures/monte_carlo"
 DEFAULT_ARMS = (ARMS_DIR / "arm_4_nodes.json", ARMS_DIR / "arm_4_plus_20_nodes.json",
                 ARMS_DIR / "arm_4_plus_20_gated.json")
-# (label, reserved share, lead-time clock, activation lag, reserved-failure probability)
-Variant = Union[Tuple[str, float, str], Tuple[str, float, str, bool], Tuple[str, float, str, bool, float]]
-VARIANTS: Tuple[Tuple[str, float, str, bool, float], ...] = (
-    ("reserved 0%", 0.0, "binding", False, 0.0),
-    ("reserved 50%", 0.5, "binding", False, 0.0),
-    ("reserved 100%", 1.0, "binding", False, 0.0),
-    ("reserved 0%, clock Day 0", 0.0, "arrival", False, 0.0),
-    ("reserved 50%, clock Day 0", 0.5, "arrival", False, 0.0),
-    ("reserved 100%, activation lag", 1.0, "binding", True, 0.0),
-    ("reserved 50%, activation lag", 0.5, "binding", True, 0.0),
-    ("reserved 100%, activation lag, clock Day 0", 1.0, "arrival", True, 0.0),
-    ("reserved 50%, activation lag, clock Day 0", 0.5, "arrival", True, 0.0),
-    ("reserved 100%, failure P=0 (what-if)", 1.0, "binding", False, 0.0),
-    ("reserved 100%, failure P=0.1 (what-if)", 1.0, "binding", False, 0.1),
-    ("reserved 100%, failure P=0.25 (what-if)", 1.0, "binding", False, 0.25),
+BACKUP_ROW_SUFFIX = "(what-if; independent failures; spare-reservation cost not modelled)"
+
+
+def correlated_row_suffix(common_cause: float) -> str:
+    """The suffix for a correlated-failure backup row, stating Q (#166)."""
+    return f"(what-if; correlated failures Q={common_cause:g}; spare-reservation cost not modelled)"
+
+
+def row_label(share: float, failure: float, backups: int,
+              common_cause: Optional[float] = None) -> str:
+    """The one label for a backup row, used by the table, the JSON and section 4 (#163, #166)."""
+    suffix = BACKUP_ROW_SUFFIX if common_cause is None else correlated_row_suffix(common_cause)
+    return f"reserved {share * 100:g}%, failure P={failure:g}, backups {backups} {suffix}"
+
+
+# (label, reserved share, lead-time clock, activation lag, reserved-failure probability,
+#  reserved backups, common-cause probability Q or None for independent failures)
+Variant = Union[Tuple[str, float, str], Tuple[str, float, str, bool], Tuple[str, float, str, bool, float],
+                Tuple[str, float, str, bool, float, int],
+                Tuple[str, float, str, bool, float, int, Optional[float]]]
+VARIANTS: Tuple[Tuple[str, float, str, bool, float, int, Optional[float]], ...] = (
+    ("reserved 0%", 0.0, "binding", False, 0.0, 0),
+    ("reserved 50%", 0.5, "binding", False, 0.0, 0),
+    ("reserved 100%", 1.0, "binding", False, 0.0, 0),
+    ("reserved 0%, clock Day 0", 0.0, "arrival", False, 0.0, 0),
+    ("reserved 50%, clock Day 0", 0.5, "arrival", False, 0.0, 0),
+    ("reserved 100%, activation lag", 1.0, "binding", True, 0.0, 0),
+    ("reserved 50%, activation lag", 0.5, "binding", True, 0.0, 0),
+    ("reserved 100%, activation lag, clock Day 0", 1.0, "arrival", True, 0.0, 0),
+    ("reserved 50%, activation lag, clock Day 0", 0.5, "arrival", True, 0.0, 0),
+    ("reserved 100%, failure P=0 (what-if)", 1.0, "binding", False, 0.0, 0),
+    ("reserved 100%, failure P=0.1 (what-if)", 1.0, "binding", False, 0.1, 0),
+    ("reserved 100%, failure P=0.25 (what-if)", 1.0, "binding", False, 0.25, 0),
+    (row_label(1.0, 0.1, 1), 1.0, "binding", False, 0.1, 1),
+    (row_label(1.0, 0.1, 2), 1.0, "binding", False, 0.1, 2),
+    (row_label(1.0, 0.25, 1), 1.0, "binding", False, 0.25, 1),
+    (row_label(1.0, 0.25, 2), 1.0, "binding", False, 0.25, 2),
+    (row_label(1.0, 0.25, 2, 0.0), 1.0, "binding", False, 0.25, 2, 0.0),
+    (row_label(1.0, 0.25, 2, 0.25), 1.0, "binding", False, 0.25, 2, 0.25),
+    (row_label(1.0, 0.25, 2, 0.5), 1.0, "binding", False, 0.25, 2, 0.5),
+    (row_label(1.0, 0.25, 2, 1.0), 1.0, "binding", False, 0.25, 2, 1.0),
 )
 NOTICE = ("Synthetic, illustrative and uncalibrated. The default treats every fill-finish node as pre-reserved and "
           "immediately usable; the variants make unreserved fill-finish capacity wait an acquisition lead time, and "
           "the activation-lag rows make reserved capacity wait a switch-on lag (opt-in priors from grey literature, "
           "docs/literature-priors.md); the failure rows are an uncalibrated what-if lever (no published failure "
-          "rate was found), not an estimate. Not a forecast, not real capacity, authorizes nothing.")
+          "rate was found), not an estimate; the backup rows try other reserved nodes first, assume independent "
+          "failures, count the spare reservations held and their unused node-days, and do not model their "
+          "cost; the correlated-failure rows instead group reserved nodes by illustrative region only, "
+          "failing a node when its region's common-cause draw (probability Q, one draw per region) or its "
+          "own per-node draw (P) fails, an uncalibrated what-if, not an estimate. Not a forecast, not "
+          "real capacity, authorizes nothing.")
 
 
-def _unpack(variant: Variant) -> Tuple[str, float, str, bool, float]:
+def _unpack(variant: Variant) -> Tuple[str, float, str, bool, float, int, Optional[float]]:
     if len(variant) == 3:
         label, share, clock = variant
-        return label, share, clock, False, 0.0
+        return label, share, clock, False, 0.0, 0, None
     if len(variant) == 4:
         label, share, clock, lag = variant
-        return label, share, clock, lag, 0.0
-    label, share, clock, lag, failure = variant
-    return label, share, clock, lag, failure
+        return label, share, clock, lag, 0.0, 0, None
+    if len(variant) == 5:
+        label, share, clock, lag, failure = variant
+        return label, share, clock, lag, failure, 0, None
+    if len(variant) == 6:
+        label, share, clock, lag, failure, backups = variant
+        return label, share, clock, lag, failure, backups, None
+    label, share, clock, lag, failure, backups, common_cause = variant
+    return label, share, clock, lag, failure, backups, common_cause
 
 
 def _fingerprint(arm_report: dict) -> List[list]:
@@ -103,6 +156,10 @@ def summarise(arm_report: dict, primary: str) -> dict:
         if "share_bound_node_failed_activation" in m["fill_finish_reservation"]:
             out["share_bound_node_failed_activation"] = \
                 m["fill_finish_reservation"]["share_bound_node_failed_activation"]
+        if "spare_reservations_held" in m["fill_finish_reservation"]:
+            out["spare_reservations_held"] = m["fill_finish_reservation"]["spare_reservations_held"]
+            out["spare_reserved_node_days_unused"] = \
+                m["fill_finish_reservation"]["spare_reserved_node_days_unused"]
     return out
 
 
@@ -126,10 +183,15 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
     base, _ = run_experiment(arms, base_seed, n, sampling=sampling, register=register)
     replicates = base["config"]["replicates_run"]
     reports: Dict[str, dict] = {}
-    unpacked = [_unpack(v) for v in variants]
-    for label, share, clock, lag, failure in unpacked:
+    unpacked = [(row_label(share, failure, backups, common_cause) if backups else label,
+                 share, clock, lag, failure, backups, common_cause)
+                for label, share, clock, lag, failure, backups, common_cause in
+                (_unpack(v) for v in variants)]
+    for label, share, clock, lag, failure, backups, common_cause in unpacked:
         update = dict(fill_finish_reserved_share=share, fill_finish_lead_time_clock=clock,
-                      fill_finish_activation_lag=lag, fill_finish_reserved_failure=failure or None)
+                      fill_finish_activation_lag=lag, fill_finish_reserved_failure=failure or None,
+                      fill_finish_reserved_backups=backups,
+                      fill_finish_reserved_common_cause=common_cause or None)
         opted = [ArmConfig.model_validate(dict(a.model_dump(), **update)) for a in arms]
         reports[label] = run_experiment(opted, base_seed, replicates, sampling=sampling, early_stop=False,
                                         register=register)[0]
@@ -143,7 +205,7 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
     for i, arm in enumerate(arms):
         b_report = base["arms"][i]
         entry = {"default": summarise(b_report, primary)}
-        for label, _, _, _, _ in unpacked:
+        for label, _, _, _, _, _, _ in unpacked:
             o_report = reports[label]["arms"][i]
             entry[label] = dict(summarise(o_report, primary), versus_default=paired(b_report, o_report, primary))
         results[arm.name] = entry
@@ -161,8 +223,10 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
             "common_random_numbers": True,
             "fill_finish_reservation": first["fill_finish_reservation"],
             "variants": [{"label": label, "fill_finish_reserved_share": share, "fill_finish_lead_time_clock": clock,
-                          "fill_finish_activation_lag": lag, "fill_finish_reserved_failure": failure}
-                         for label, share, clock, lag, failure in unpacked],
+                          "fill_finish_activation_lag": lag, "fill_finish_reserved_failure": failure,
+                          "fill_finish_reserved_backups": backups,
+                          "fill_finish_reserved_common_cause": common_cause}
+                         for label, share, clock, lag, failure, backups, common_cause in unpacked],
             "variant_definition": ("each fill-finish node pre-reserved independently with the variant's share; an "
                                    "unreserved bound node is usable only after its sampled acquisition lead time, "
                                    "counted from binding (the fill step being ready) or from Day 0; a reserved "
@@ -170,7 +234,19 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
                                    "waits its sampled activation lag on the same clock; with a reserved-failure "
                                    "probability P above 0 a reserved node fails to activate with probability P "
                                    "(uncalibrated what-if, no published rate) and waits the acquisition lead time "
-                                   "like an unreserved node; paired differences are other minus default"),
+                                   "like an unreserved node, unless reserved backups are set, in which case that "
+                                   "many other reserved nodes are tried first, each with its own failure draw, "
+                                   "before the lead time (failures assumed independent unless a common-cause "
+                                   "probability Q is set, in which case reserved nodes are grouped by "
+                                   "illustrative region only and a node fails if its region's common-cause "
+                                   "draw, probability Q, one draw per region, or its own per-node draw, P, "
+                                   "fails, so same-region backups share the common cause and other-region "
+                                   "backups do not; the spare reservations "
+                                   "are counted as spare_reservations_held and mean "
+                                   "spare_reserved_node_days_unused from day 0 (held from the start of the run) "
+                                   "to the first fill or the horizon, "
+                                   "never priced, and their cost is not modelled); "
+                                   "paired differences are other minus default"),
         },
         "confidence": base["confidence"],
         "results": results,
@@ -193,7 +269,8 @@ def render_markdown(comparison: dict) -> str:
              f"converged set; {cfg['sampling']} sampling), common random numbers. Confidence: "
              f"{comparison['confidence']['level']}.", ""]
     head = ["Arm", "Fill-finish capacity", "First GMP lot p50 (d)", "p90 (d)", f"Share within {w} d",
-            f"Doses by day {w} p50", f"Doses by day {w} mean", "Bound node reserved", "First lot vs default (mean d)"]
+            f"Doses by day {w} p50", f"Doses by day {w} mean", "Bound node reserved", "First lot vs default (mean d)",
+            "Spare reservations held", "Spare node-days unused (mean)"]
     lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     labels = ["default"] + [v["label"] for v in cfg["variants"]]
     for arm in cfg["arms"]:
@@ -205,7 +282,10 @@ def render_markdown(comparison: dict) -> str:
                                             fmt(r["share_within_window"]), fmt(r["doses_by_day_100_p50"]),
                                             fmt(r["doses_by_day_100_mean"]),
                                             "" if label == "default" else fmt(r["share_bound_node_reserved"]),
-                                            "" if label == "default" else fmt(diff)]) + " |")
+                                            "" if label == "default" else fmt(diff),
+                                            fmt(r["spare_reservations_held"]) if "spare_reservations_held" in r else "",
+                                            fmt(r["spare_reserved_node_days_unused"])
+                                            if "spare_reserved_node_days_unused" in r else ""]) + " |")
     lines += ["", "Illustrative only: not a forecast, not real capacity, calibrates nothing, no authorization.", ""]
     return "\n".join(lines)
 

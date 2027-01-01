@@ -132,6 +132,36 @@ Design choices:
   to every fill-finish node. At P = 0 nothing is drawn or added, so reports
   keep their bytes; at P = 1 with every node reserved the milestones match
   the 0%-reserved run.
+- Fill-finish reserved backups (opt-in mitigation: an arm's
+  ``fill_finish_reserved_backups N``, or ``--fill-finish-reserved-backups N``
+  for every arm; needs the failure lever above 0). Off by default (the
+  registered ``fill_finish_reservation.reserved_backups`` is 0). With N above
+  0, when the bound reserved node fails to activate, up to N other reserved
+  nodes are tried first, in binding order, each with its own failure draw
+  (and activation lag when that lever is on); the programme rebinds to the
+  first that activates, and only when every backup also fails, or none is
+  available, does it wait the acquisition lead time. A mitigation lever for
+  the failure what-if, not a measured quantity. The spare reservations are
+  counted, not priced (option D, #163): backup arms report
+  ``spare_reservations_held`` (= N) and ``spare_reserved_node_days_unused``
+  (mean per replicate of days held spare nodes were reserved but not used
+  for a fill, counted from day 0 -- reserved capacity is reserved in
+  advance, so it is held from the start of the run -- to the programme's
+  first fill, or the horizon if there is none); their cost is not modelled and nothing new is
+  registered. At N = 0 nothing is drawn or added, so reports keep bytes.
+- Fill-finish correlated failure (opt-in: an arm's
+  ``fill_finish_reserved_common_cause Q``, or
+  ``--fill-finish-reserved-common-cause Q`` for every arm). Off by default
+  (the registered ``fill_finish_reservation.reserved_common_cause_probability``
+  is 0). Groups are by illustrative region only: a reserved node fails if
+  its region's common-cause draw fails (probability Q, one draw per region
+  from ``fill_finish_reserved_common_cause:<region>``) or its own per-node
+  draw fails (P, above), so a primary and a backup in the same region share
+  the common cause and backups in another region do not. No published rate
+  was found: Q is an uncalibrated scenario lever (what-if), not an estimate
+  (docs/literature-priors.md section 4). At Q = 0 nothing extra is drawn or
+  added, so reports keep their bytes; at Q = 1 with every backup in the
+  primary's region, backups recover nothing.
 - Site-licensure step (opt-in: an arm's ``site_licensure_step``, or
   ``--site-licensure-step`` for every arm): the network model adds
   ``days_to_site_licensure`` (approval of the bound site, a sampled time after
@@ -300,6 +330,13 @@ class ArmConfig(BaseModel):
     # acquisition lead time like an unreserved node. None or 0 (default): never fails, reports byte-identical.
     # Uncalibrated what-if; no published failure rate was found (docs/literature-priors.md section 4).
     fill_finish_reserved_failure: Optional[float] = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    # Opt-in mitigation for the failure lever: other reserved nodes tried when the bound one fails.
+    # 0 (default): no backup, reports byte-identical. Needs a failure lever (P or Q) above 0.
+    fill_finish_reserved_backups: int = Field(default=0, ge=0)
+    # Opt-in correlated-failure what-if Q: probability an illustrative region's common cause fails
+    # every reserved node in it (one draw per region); a node fails if that draw or its own P draw
+    # fails. None or 0 (default): no common cause, reports byte-identical. Uncalibrated what-if.
+    fill_finish_reserved_common_cause: Optional[float] = Field(default=None, ge=0, le=1, allow_inf_nan=False)
     # Opt-in: the network model adds days_to_site_licensure and days_to_first_supply_lot
     # (simulation/twin/site_licensure.py). False by default so existing reports stay byte-identical.
     site_licensure_step: bool = False
@@ -309,9 +346,15 @@ class ArmConfig(BaseModel):
         if self.programme_platforms is not None and len(self.programme_platforms) != self.programmes:
             raise ValueError("programme_platforms needs one platform per programme")
         if (self.fill_finish_lead_time_clock != "binding" and self.fill_finish_reserved_share is None
-                and not self.fill_finish_activation_lag and not self.fill_finish_reserved_failure):
+                and not self.fill_finish_activation_lag and not self.fill_finish_reserved_failure
+                and not self.fill_finish_reserved_common_cause):
             raise ValueError("fill_finish_lead_time_clock needs fill_finish_reserved_share, "
-                             "fill_finish_activation_lag or fill_finish_reserved_failure")
+                             "fill_finish_activation_lag, fill_finish_reserved_failure or "
+                             "fill_finish_reserved_common_cause")
+        if self.fill_finish_reserved_backups and not (self.fill_finish_reserved_failure
+                                                      or self.fill_finish_reserved_common_cause):
+            raise ValueError("fill_finish_reserved_backups needs fill_finish_reserved_failure or "
+                             "fill_finish_reserved_common_cause above 0")
         return self
 
 
@@ -476,14 +519,16 @@ def run_replicate(arm: ArmConfig, replicate: int, ctx: dict, stratum: Optional[d
     site_nodes, gated_out = gate_sites(nodes, negotiation) if arm.negotiation_gates_sites else (nodes, [])
     reservation = None
     if (arm.fill_finish_reserved_share is not None or arm.fill_finish_activation_lag
-            or arm.fill_finish_reserved_failure):
+            or arm.fill_finish_reserved_failure or arm.fill_finish_reserved_common_cause):
         # opt-in; draws use their own named streams. Lag or failure without a share treats every node as reserved.
         share = 1.0 if arm.fill_finish_reserved_share is None else arm.fill_finish_reserved_share
         reservation = FillFinishReservation(
             reserved_nodes=reserved_fill_finish_nodes(site_nodes, share, streams),
             lead_time=ctx["ff_reservation"].acquisition_lead_time_days, clock=arm.fill_finish_lead_time_clock,
             activation_lag=(ctx["ff_reservation"].activation_lag_days if arm.fill_finish_activation_lag else None),
-            reserved_failure_probability=arm.fill_finish_reserved_failure or 0.0)
+            reserved_failure_probability=arm.fill_finish_reserved_failure or 0.0,
+            reserved_backups=arm.fill_finish_reserved_backups,
+            reserved_common_cause_probability=arm.fill_finish_reserved_common_cause or 0.0)
     network = None
     authorisation = ctx["authorisation"] if arm.authorisation_step else None
     site_licensure = ctx["site_licensure"] if arm.site_licensure_step else None
@@ -508,7 +553,9 @@ def run_replicate(arm: ArmConfig, replicate: int, ctx: dict, stratum: Optional[d
                     and bound_ff in reservation.reserved_nodes
                     and reserved_fill_finish_node_fails(
                         bound_ff, reservation.reserved_failure_probability,
-                        RandomStreams(streams.base_seed, streams.replicate)))
+                        RandomStreams(streams.base_seed, streams.replicate),
+                        region=next(n.region for n in site_nodes if n.id == bound_ff),
+                        common_cause_probability=reservation.reserved_common_cause_probability))
     if reservation is not None and bound_ff is not None and (
             bound_ff not in reservation.reserved_nodes or bound_failed):
         # A fresh stream reproduces the network model's one draw of this node's lead time.
@@ -570,25 +617,57 @@ def run_replicate(arm: ArmConfig, replicate: int, ctx: dict, stratum: Optional[d
     if reservation is not None:  # only when opted in, so default reports keep their bytes
         row["fill_finish_reservation"] = fill_finish_reservation_row(
             site_nodes, reservation, timeline.fill_finish_node,
-            bound_failed=bound_failed if reservation.reserved_failure_probability > 0 else None)
+            bound_failed=bound_failed if (reservation.reserved_failure_probability > 0
+                                          or reservation.reserved_common_cause_probability > 0) else None,
+            spare=spare_reservation_counts(timeline, fill_ids, reservation.reserved_backups)
+            if reservation.reserved_backups else None)
     if network is not None:  # only with several programmes, so single-programme reports keep their bytes
         row["programmes"] = [programme_row(network, prog.programme, milestones, ctx["window_days"])
                              for prog in network.programmes]
     return row, elapsed
 
 
+def spare_reservation_counts(timeline, fill_ids: Sequence[str], backups: int) -> dict:
+    """Physical spare-reservation count for one replicate (option D, #163); never priced.
+
+    ``spare_reservations_held`` is N, the backup reservations held per
+    programme. ``spare_reserved_node_days_unused`` counts, for each held spare
+    not used for a fill, the days from day 0 to the programme's first fill
+    (the first fill-finish activity's start), or to the horizon when there
+    is no fill: reserved capacity is reserved in advance, so it is held from
+    the start of the run, not from binding (which happens only when the fill
+    step is ready). A spare that activated as the backup and took the first
+    fill is used, so it contributes nothing; a spare that activated but
+    never filled, and spares never tried, count for the whole span.
+    """
+    starts = [timeline.activities[a].start_day for a in fill_ids
+              if a in timeline.activities and timeline.activities[a].start_day is not None]
+    first_fill = min(starts) if starts else None
+    used = 1 if first_fill is not None and any(
+        e.type == "fill_finish_backup" and not e.detail.startswith("P")
+        for e in timeline.events) else 0
+    end = first_fill if first_fill is not None else float(timeline.until_day)
+    span = max(0.0, end)  # from day 0: the spares are held from the start of the run
+    return {"spare_reservations_held": backups,
+            "spare_reserved_node_days_unused": metrics.rnd(max(0, backups - used) * span)}
+
+
 def fill_finish_reservation_row(nodes: Sequence[VirtualPartner], reservation: FillFinishReservation,
-                                bound: Optional[str], bound_failed: Optional[bool] = None) -> dict:
+                                bound: Optional[str], bound_failed: Optional[bool] = None,
+                                spare: Optional[dict] = None) -> dict:
     """Per-replicate reservation record: fill-finish nodes eligible and reserved, and whether programme 1's was.
 
     ``bound_node_failed_activation`` is written only when the failure lever is
-    on, so reports at P = 0 keep their bytes.
+    on, so reports at P = 0 keep their bytes. The spare-reservation counts
+    are written only when backups are on, so reports at N = 0 keep theirs.
     """
     row = {"eligible_nodes": sum(1 for n in nodes if n.capacity.fill_finish_capacity_per_day),
            "reserved_nodes": len(reservation.reserved_nodes),
            "bound_node_reserved": None if bound is None else bound in reservation.reserved_nodes}
     if bound_failed is not None:
         row["bound_node_failed_activation"] = None if bound is None else bound_failed
+    if spare is not None:
+        row.update(spare)
     return row
 
 
@@ -712,6 +791,18 @@ def summarise_arm(rows: Sequence[dict], weights: Sequence[float], horizon: int, 
             out["fill_finish_reservation"]["share_bound_node_failed_activation"] = (
                 metrics.rnd(math.fsum(w for r, w in failed if r["bound_node_failed_activation"]) / failed_total, 4)
                 if failed_total else None)
+        if res and "spare_reservations_held" in res[0]:  # backups on only; N = 0 keeps its bytes
+            total_w = math.fsum(weights)
+            out["fill_finish_reservation"]["spare_reservations_held"] = res[0]["spare_reservations_held"]
+            out["fill_finish_reservation"]["spare_reserved_node_days_unused"] = metrics.rnd(
+                math.fsum(w * r["spare_reserved_node_days_unused"] for r, w in zip(res, weights)) / total_w, 4)
+            out["fill_finish_reservation"]["spare_cost_definition"] = (
+                "physical count only, never priced (option D): spare_reservations_held is the number of backup "
+                "reservations held per programme (= N); spare_reserved_node_days_unused is the weighted mean, "
+                "per replicate, of days held spare nodes were reserved but not used for a fill, counted from "
+                "day 0 (reserved capacity is held from the start of the run) to the programme's first fill "
+                "(or the horizon if there is none). The cost of holding "
+                "the spare reservations is not modelled")
     if rows and "programmes" in rows[0]:  # several programmes; absent otherwise, so old reports keep their bytes
         out["programmes"] = summarise_programmes(rows, weights, horizon, window, milestones, allocation_policy)
         if "definition" in out["doses_by_day_100"]:
@@ -872,7 +963,8 @@ def run_experiment(arms: Sequence[ArmConfig], base_seed: int, n: int, *, samplin
     before the run; its patched parameters must be registered under
     ``assumption_set.<name>.<id>``. ``fill_finish_reservation`` overrides the
     lead-time prior fixture; it is read only when an arm sets
-    ``fill_finish_reserved_share``, ``fill_finish_activation_lag`` or ``fill_finish_reserved_failure``.
+    ``fill_finish_reserved_share``, ``fill_finish_activation_lag``, ``fill_finish_reserved_failure``,
+    ``fill_finish_reserved_common_cause`` or ``fill_finish_reserved_backups`` (which needs a failure lever).
 
     ``authorisation`` overrides the authorisation-step inputs (default
     ``simulation/fixtures/authorisation_step.json``); they are read, registered
@@ -913,7 +1005,8 @@ def run_experiment(arms: Sequence[ArmConfig], base_seed: int, n: int, *, samplin
         authorisation = apply_authorisation(assumption_set, authorisation)
     # Likewise the fill-finish wait priors, only when an arm sets a reserved share or the activation lag.
     uses_reservation = any(a.fill_finish_reserved_share is not None or a.fill_finish_activation_lag
-                           or a.fill_finish_reserved_failure for a in arms)
+                           or a.fill_finish_reserved_failure or a.fill_finish_reserved_common_cause
+                           for a in arms)
     ff_reservation = (fill_finish_reservation or load_fill_finish_reservation_config()) if uses_reservation else None
     # Likewise the site-licensure inputs, only when an arm switches the step on.
     uses_licensure = any(a.site_licensure_step for a in arms)
@@ -1058,6 +1151,13 @@ def arm_record(arm: ArmConfig, behaviour: BehaviourConfig) -> dict:
     if arm.fill_finish_reserved_failure:  # P = 0 is off, so it writes nothing and keeps the bytes
         record["fill_finish_reserved_failure"] = arm.fill_finish_reserved_failure
         if arm.fill_finish_reserved_share is None and not arm.fill_finish_activation_lag:
+            record["fill_finish_lead_time_clock"] = arm.fill_finish_lead_time_clock
+    if arm.fill_finish_reserved_backups:  # N = 0 is off, so it writes nothing and keeps the bytes
+        record["fill_finish_reserved_backups"] = arm.fill_finish_reserved_backups
+    if arm.fill_finish_reserved_common_cause:  # Q = 0 is off, so it writes nothing and keeps the bytes
+        record["fill_finish_reserved_common_cause"] = arm.fill_finish_reserved_common_cause
+        if (arm.fill_finish_reserved_share is None and not arm.fill_finish_activation_lag
+                and not arm.fill_finish_reserved_failure):
             record["fill_finish_lead_time_clock"] = arm.fill_finish_lead_time_clock
     if arm.site_licensure_step:  # likewise written only when opted in
         record["site_licensure_step"] = True
@@ -1274,6 +1374,11 @@ def render_html(report: dict) -> str:
             gated += ", fill-finish activation lag"
         if arm.get("fill_finish_reserved_failure"):
             gated += f", fill-finish reserved failure P={arm['fill_finish_reserved_failure']:g} (what-if)"
+        if arm.get("fill_finish_reserved_backups"):
+            gated += f", fill-finish reserved backups {arm['fill_finish_reserved_backups']}"
+        if arm.get("fill_finish_reserved_common_cause"):
+            gated += (f", fill-finish reserved common cause Q="
+                      f"{arm['fill_finish_reserved_common_cause']:g} (what-if)")
         parts.append(f"<h2>{html.escape(arm['name'])} <small>{arm['node_count']} synthetic nodes{gated}</small></h2>")
         milestone_rows = []
         for name in sorted(k for k in m if k.startswith("days_to_")):
@@ -1393,6 +1498,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                              "unreserved node; uncalibrated what-if, no published failure rate was found "
                              "(docs/literature-priors.md section 4); without a reserved share every node is "
                              "treated as reserved; default: each arm's own setting (never fails)")
+    parser.add_argument("--fill-finish-reserved-backups", type=int, metavar="N",
+                        help="opt-in mitigation: with --fill-finish-reserved-failure P, run every arm trying "
+                             "up to N other reserved fill-finish nodes when the bound one fails to activate, "
+                             "before waiting the acquisition lead time; spare reservations are counted "
+                             "(held, and unused node-days), not priced, and their cost is not modelled "
+                             "(docs/literature-priors.md section 4); default: each arm's own setting (no backup)")
+    parser.add_argument("--fill-finish-reserved-common-cause", type=float, metavar="Q",
+                        help="opt-in correlated-failure what-if: run every arm with this probability (0 to 1) "
+                             "that an illustrative region's common cause fails every reserved fill-finish "
+                             "node in it (one draw per region; a node fails if that draw or its own "
+                             "--fill-finish-reserved-failure P draw fails, so same-region backups share "
+                             "the common cause and other-region backups do not); uncalibrated what-if, no "
+                             "published rate was found (docs/literature-priors.md section 4); without a "
+                             "reserved share every node is treated as reserved; default: each arm's own "
+                             "setting (no common cause)")
     parser.add_argument("--fill-finish-activation-lag", action="store_true",
                         help="opt-in: reserved fill-finish nodes wait an activation lag before their first fill "
                              "(simulation/fixtures/fill_finish_reservation.json; docs/literature-priors.md); "
@@ -1427,7 +1547,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.site_licensure_step:
             arms = [a.model_copy(update={"site_licensure_step": True}) for a in arms]
         if (args.fill_finish_reserved_share is not None or args.fill_finish_lead_time_clock is not None
-                or args.fill_finish_activation_lag or args.fill_finish_reserved_failure is not None):
+                or args.fill_finish_activation_lag or args.fill_finish_reserved_failure is not None
+                or args.fill_finish_reserved_backups is not None
+                or args.fill_finish_reserved_common_cause is not None):
             update = {}
             if args.fill_finish_reserved_share is not None:
                 update["fill_finish_reserved_share"] = args.fill_finish_reserved_share
@@ -1437,6 +1559,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 update["fill_finish_activation_lag"] = True
             if args.fill_finish_reserved_failure is not None:
                 update["fill_finish_reserved_failure"] = args.fill_finish_reserved_failure
+            if args.fill_finish_reserved_backups is not None:
+                update["fill_finish_reserved_backups"] = args.fill_finish_reserved_backups
+            if args.fill_finish_reserved_common_cause is not None:
+                update["fill_finish_reserved_common_cause"] = args.fill_finish_reserved_common_cause
             arms = [ArmConfig.model_validate(dict(a.model_dump(), **update)) for a in arms]
         register = load_register(args.register) if args.register else None
         aset = load_assumption_set(args.assumption_set) if args.assumption_set else None
@@ -1481,6 +1607,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             gated += ", fill-finish activation lag"
         if arm.get("fill_finish_reserved_failure"):
             gated += f", fill-finish reserved failure P={arm['fill_finish_reserved_failure']:g} (what-if)"
+        if arm.get("fill_finish_reserved_backups"):
+            gated += f", fill-finish reserved backups {arm['fill_finish_reserved_backups']}"
+        if arm.get("fill_finish_reserved_common_cause"):
+            gated += (f", fill-finish reserved common cause Q="
+                      f"{arm['fill_finish_reserved_common_cause']:g} (what-if)")
         print(f"    reachable capacity mean {reach['mean']}{gated}")
         doses = arm["metrics"]["doses_by_day_100"]
         if "status" not in doses:
