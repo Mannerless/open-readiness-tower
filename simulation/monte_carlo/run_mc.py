@@ -164,10 +164,12 @@ Design choices:
   primary's region, backups recover nothing.
 - Multi-programme spare contention (several programmes with reserved
   backups above 0; no new arm field, #165): each programme holds up to N
-  reserved spare nodes from Day 0 (programme order, attested status then
-  id, not already held as another programme's spare), removed from the
-  pool other programmes can bind and released at the holder's first fill
-  (or when the spare itself takes that fill); a holder that never fills
+  reserved spare nodes from Day 0 (programme order, ranks 2 to N+1 of its
+  eligible reserved order by attested status then id, skipping nodes
+  already held as another programme's spare and leaving rank 1 free for
+  its primary), removed from the pool other programmes can bind and
+  released at the holder's first fill (or when the spare itself takes
+  that fill); a holder that never fills
   keeps them to the horizon, and a holder with no primary left in the pool
   binds its own first spare as the primary. Per-programme rows then carry
   ``spare_reservations_held`` (the spares actually held),

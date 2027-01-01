@@ -166,9 +166,11 @@ results exchanged instead of proprietary source documents.
     contested fill-finish node are recorded in `lot_contention_wait_days`.
   - With reserved fill-finish backups above 0, spare contention (#165)
     applies on top: each programme holds up to N reserved spare nodes from
-    day 0 (programme order, attested status then id, not already held as
-    another programme's spare), out of the pool the others can bind,
-    released at the holder's first fill or when the spare itself takes
+    day 0 (programme order, ranks 2 to N+1 of its eligible reserved order
+    by attested status then id, skipping nodes already held as another
+    programme's spare and leaving rank 1 free for its primary), out of
+    the pool the others can bind, released at the holder's first fill or
+    when the spare itself takes
     that fill; a holder that never fills keeps them to the horizon, and a
     holder with no primary left binds its own first spare. Per programme
     the model reports the spares actually held, their unused node-days

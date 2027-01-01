@@ -940,18 +940,34 @@ def test_held_spares_leave_the_pool_and_release_at_first_fill(twin):
     nodes, draws, scenario, cmos = world(fill_finish_nodes=3)
     net = _programmes(nodes, draws, scenario, twin, 2, reservation(cmos, backups=2))
     p1, p2 = net.programmes
-    # Programme 1 holds VP-01/VP-02 from day 0, so programme 2 can only hold
-    # VP-03; both bind a held spare as primary rather than deadlocking, and
-    # the spares they did not use are released at their first fill (day 61).
-    assert (p1.spare_reservations_held, p2.spare_reservations_held) == (2, 1)
+    # Spares come after the primary, as in #161: programme 1 leaves its
+    # rank-1 node VP-01 free and holds ranks 2 and 3 (VP-02/VP-03) from
+    # day 0, so programme 2's remaining order is VP-01 alone and it holds
+    # no spare. Programme 1 binds VP-01; programme 2 binds VP-02 once
+    # programme 1's spares are released at its first fill (day 61).
+    assert (p1.spare_reservations_held, p2.spare_reservations_held) == (2, 0)
     assert (p1.fill_finish_node, p2.fill_finish_node) == ("VP-01", "VP-02")
     assert p1.milestones["days_to_first_gmp_lot"] == p2.milestones["days_to_first_gmp_lot"] == 67.0
-    assert (p1.spare_reserved_node_days_unused, p2.spare_reserved_node_days_unused) == (61.0, 61.0)
+    assert (p1.spare_reserved_node_days_unused, p2.spare_reserved_node_days_unused) == (122.0, 0.0)
     held = [(e.subject, e.detail) for e in net.events if e.type == "fill_finish_spares_held"]
-    assert held == [("VP-01,VP-02", "P1:spare reservations held from day 0"),
-                    ("VP-03", "P2:spare reservations held from day 0")]
+    assert held == [("VP-02,VP-03", "P1:spare reservations held from day 0")]
     released = [(e.day, e.subject) for e in net.events if e.type == "fill_finish_spares_released"]
-    assert released == [(61.0, "VP-02"), (61.0, "VP-03")]
+    assert released == [(61.0, "VP-02,VP-03")]
+
+
+def test_spares_are_ranks_after_the_primary_on_the_four_node_arm(twin):
+    nodes, draws, scenario, cmos = world(fill_finish_nodes=4)
+    net = _programmes(nodes, draws, scenario, twin, 2, reservation(cmos, backups=2))
+    p1, p2 = net.programmes
+    # With 2 programmes on the 4-node arm and 2 backups, programme 1's
+    # bound node is its rank-1 node and its spares are ranks 2 and 3;
+    # rank 1 is not held at day 0, so no programme falls back to binding
+    # one of its own spares as the primary.
+    held = [(e.subject, e.detail) for e in net.events if e.type == "fill_finish_spares_held"]
+    assert held[0] == ("VP-02,VP-03", "P1:spare reservations held from day 0")
+    assert p1.fill_finish_node == "VP-01"
+    assert p1.spare_reservations_held == 2
+    assert p2.fill_finish_node not in ("VP-01", "VP-04")  # not programme 1's primary, not its own spare
 
 
 def test_monte_carlo_spare_contention_rows_only_on_contention_arms(twin):

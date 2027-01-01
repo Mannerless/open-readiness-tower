@@ -40,12 +40,14 @@ not; their labels state Q and that the spare-reservation cost is not
 modelled. Q is uncalibrated, not an estimate. Last rows run the backups
 under multi-programme contention (option B, #165): 2, 3 and 5 programmes
 at P = 0.25 with 2 backups, each programme holding up to 2 reserved spare
-nodes from Day 0 out of the pool the others can bind, released at the
-holder's first fill. Their labels state that the capacity cost to other
+nodes from Day 0 (ranks 2 to N+1 of its eligible reserved order, rank 1
+left free for its primary) out of the pool the others can bind, released
+at the holder's first fill. Their labels state that the capacity cost to other
 programmes is modelled and any monetary cost is not (the correlated
 wording when Q is above 0), and each row reports, paired against the same
-programme count with no backups, the network total: days of first-lot slip
-recovered, days lost, and the net (recovered minus lost), per programme
+programme count with no backups, the network total: first-lot days
+recovered, first-lot days lost by any programme versus the same programme
+count with no backups, and the net (recovered minus lost), per programme
 first. Reservation, lead-time, activation-lag and failure draws use their
 own named streams, so every run shares scenarios, federations and durations;
 the script checks that the replicates match and refuses to report otherwise.
@@ -225,10 +227,13 @@ def network_total(base_report: dict, other_report: dict, primary: str) -> dict:
     Paired under common random numbers against the same programme count
     with no backups: per replicate and programme, the first-lot difference
     (no-backup minus contention) is recovered days when positive and lost
-    days when negative; the network total sums programmes, then the
-    weighted mean over replicates. A programme that reaches the milestone
-    in only one arm is counted in ``reachability_changed`` and given no
-    number, as in ``metrics.paired_difference``. Net is recovered minus
+    days when negative, so "lost" is first-lot days lost by any programme
+    versus the same programme count with no backups -- the holder itself
+    can be the programme that lost days, not only the others. The network
+    total sums programmes, then the weighted mean over replicates. A
+    programme that reaches the milestone in only one arm is counted in
+    ``reachability_changed`` and given no number, as in
+    ``metrics.paired_difference``. Net is recovered minus
     lost, so the trade-off reads as one line.
     """
     weights = [r["weight"] for r in base_report["replicates"]]
@@ -253,10 +258,12 @@ def network_total(base_report: dict, other_report: dict, primary: str) -> dict:
             "reachability_changed": reach_changed,
             "definition": ("paired against the same programme count with no backups, common random "
                            "numbers: per replicate and programme, first-lot days recovered (positive "
-                           "no-backup minus contention difference) and lost (negative), summed over "
-                           "programmes; weighted mean over replicates; net is recovered minus lost. "
-                           "The capacity cost to other programmes is modelled in their days; any "
-                           "monetary cost is not")}
+                           "no-backup minus contention difference) and first-lot days lost by any "
+                           "programme versus the same programme count with no backups (negative "
+                           "difference; the holder itself can be the programme that lost days), "
+                           "summed over programmes; weighted mean over replicates; net is recovered "
+                           "minus lost. The capacity cost to other programmes is modelled in their "
+                           "days; any monetary cost is not")}
 
 
 def paired(base_report: dict, other_report: dict, primary: str) -> dict:
@@ -361,12 +368,15 @@ def compare(arms: Sequence[ArmConfig], base_seed: int, n: int, register_path: Op
                                    "to the first fill or the horizon, "
                                    "never priced, and their cost is not modelled on single-programme rows; "
                                    "on multi-programme rows (programmes above 1 with backups) each programme "
-                                   "holds up to that many reserved spare nodes from day 0 out of the pool the "
-                                   "others can bind, released at the holder's first fill, per-programme rows "
-                                   "carry their held spares, unused node-days and spare-contention wait, and "
-                                   "the network total reports first-lot days recovered, lost and net paired "
-                                   "against the same programme count with no backups: the capacity cost to "
-                                   "other programmes is modelled in their days, any monetary cost is not); "
+                                   "holds up to that many reserved spare nodes from day 0 (ranks 2 to N+1 of "
+                                   "its eligible reserved order, rank 1 left free for its primary) out of "
+                                   "the pool the others can bind, released at the holder's first fill, "
+                                   "per-programme rows carry their held spares, unused node-days and "
+                                   "spare-contention wait, and the network total reports first-lot days "
+                                   "recovered, first-lot days lost by any programme versus the same "
+                                   "programme count with no backups, and net, paired against that same "
+                                   "programme count with no backups: the capacity cost to other programmes "
+                                   "is modelled in their days, any monetary cost is not); "
                                    "paired differences are other minus default"),
         },
         "confidence": base["confidence"],
@@ -384,6 +394,11 @@ def render_markdown(comparison: dict) -> str:
 
     def fmt(v):
         return "beyond horizon" if v is None else f"{v:g}"
+
+    def fmt_signed(v):
+        # "First lot vs default" is a signed slip: keep the "+" so slips
+        # read as slips (zero stays plain, as in the published table).
+        return "beyond horizon" if v is None else f"+{v:g}" if v > 0 else f"{v:g}"
 
     lines = [f"# Pre-reserved fill-finish capacity ({metrics.LABEL})", "", comparison["notice"], "",
              f"Base seed {cfg['base_seed']}, {cfg['replicates_per_arm']} replicates per arm (the default run's "
@@ -404,7 +419,7 @@ def render_markdown(comparison: dict) -> str:
                                             fmt(r["share_within_window"]), fmt(r["doses_by_day_100_p50"]),
                                             fmt(r["doses_by_day_100_mean"]),
                                             "" if label == "default" else fmt(r["share_bound_node_reserved"]),
-                                            "" if label == "default" else fmt(diff),
+                                            "" if label == "default" else fmt_signed(diff),
                                             fmt(r["spare_reservations_held"]) if "spare_reservations_held" in r else "",
                                             fmt(r["spare_reserved_node_days_unused"])
                                             if "spare_reserved_node_days_unused" in r else "",

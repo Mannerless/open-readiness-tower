@@ -135,10 +135,12 @@ Critical-path activities from an ``ActivityGraph`` run over the clock:
   every backup also fails, or none is available, does the bound node wait the
   lead time. With several programmes and ``reserved_backups`` above 0
   (multi-programme contention, #165), each programme also holds up to that
-  many reserved spare nodes from Day 0, chosen in programme order from its
-  eligible reserved nodes (attested status, then id) not already held as
-  another programme's spare: a held spare is removed from the pool other
-  programmes can bind, and is released at the holder's first fill (or when
+  many reserved spare nodes from Day 0, chosen in programme order as ranks
+  2 to N+1 of its eligible reserved order (attested status, then id,
+  skipping nodes already held as another programme's spare), leaving rank 1
+  free for its primary, as in the single-programme backup order: a held
+  spare is removed from the pool other programmes can bind, and is released
+  at the holder's first fill (or when
   the spare itself activates as the backup and takes that fill); a holder
   that never fills keeps its spares held to the horizon. That is the same
   span the option-D count charges (day 0 to first fill), so the capacity
@@ -867,9 +869,13 @@ class _Run:
     def _hold_spares(self) -> None:
         """Hold each programme's spare reservations from Day 0 (#165).
 
-        In programme order, up to ``reserved_backups`` eligible reserved
-        nodes (attested status, then id) not already held as another
-        programme's spare. A held spare is out of the pool other programmes
+        In programme order, the spares are ranks 2 to N+1 of the
+        programme's eligible reserved order (attested status, then id,
+        skipping nodes already held as another programme's spare), as in
+        #161: rank 1 is left free for its primary, so a programme's
+        primary is its best node. Rank 1 is not held at day 0, so another
+        programme can still bind it first under the allocation policy,
+        exactly as today. A held spare is out of the pool other programmes
         can bind (and out of the holder's own primary choice: it is the
         backup, not the primary) until the holder's first fill. No draws:
         the choice is the binding order the control layer already sees.
@@ -880,7 +886,7 @@ class _Run:
             candidates = [n for n in self.eligible_fill_finish(p)
                           if n in self.ff_reserved and n not in self.spare_holder]
             candidates.sort(key=lambda n: (STATUS_RANK[self.attested[n].status], n))
-            p.spare_nodes = candidates[:self.ff_reservation.reserved_backups]
+            p.spare_nodes = candidates[1:self.ff_reservation.reserved_backups + 1]
             for n in p.spare_nodes:
                 self.spare_holder[n] = p.index
             if p.spare_nodes:
