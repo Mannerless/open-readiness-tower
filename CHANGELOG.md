@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Add an opt-in correlated-failure common-cause what-if for reserved
+  fill-finish backups (`FillFinishReservation.reserved_common_cause_probability`
+  in `simulation/twin/des.py`; arm field `fill_finish_reserved_common_cause`;
+  `run_mc.py --fill-finish-reserved-common-cause Q`). Groups are by
+  illustrative region only: a reserved node fails if its region's
+  common-cause draw fails (probability Q, one draw per region from
+  `fill_finish_reserved_common_cause:<region>`) or its own per-node draw
+  fails (P), so a primary and a backup in the same region share the common
+  cause and backups in another region do not. The registered default is 0
+  (`fill_finish_reservation.reserved_common_cause_probability`, one new
+  `uncalibrated` entry); no published rate was found, so any non-zero Q is
+  an uncalibrated what-if, not an estimate
+  (`docs/literature-priors.md` section 4). At Q = 0 nothing extra is drawn
+  or added; at Q = 1 with every backup in the primary's region, backups
+  recover nothing (test-checked); the draws nest across Q as they do across
+  P. Correlated backup rows keep the option-D spare count and carry the
+  suffix "(what-if; correlated failures Q=<q>; spare-reservation cost not
+  modelled)" from the same label function, independent rows unchanged.
+  `compare_fill_finish_reservation.py` also sweeps Q = 0, 0.25, 0.5, 1 at
+  P = 0.25 with 2 backups (seed 7, 224 replicates): the mean first-lot slip at P = 0.25 with 2 backups rises from +1.9-2.0 days at Q = 0 (identical to the independent row) to +8.0-9.7 at Q = 0.25, +20.1-23.8 at Q = 0.5 and +67.2-69.7 at Q = 1 (every region fails, matching the 0%-reserved slip). Off by
+  default: default `report.json` differs only in the embedded register
+  digest. (#166.)
 - Add an opt-in reserved-backup mitigation for the reserved-failure
   scenario lever below (`FillFinishReservation.reserved_backups` in
   `simulation/twin/des.py`; arm field `fill_finish_reserved_backups`;

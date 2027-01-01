@@ -2188,6 +2188,14 @@
       "value_sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
     },
     {
+      "id": "fill_finish_reservation.reserved_common_cause_probability",
+      "kind": "fill_finish_reservation",
+      "source": "Opt-in priors of fill-finish waits before a first fill (simulation/fixtures/fill_finish_reservation.json): acquisition lead time for capacity not reserved in advance, used when a run sets a reserved share; activation lag for reserved capacity, used when a run sets --fill-finish-activation-lag; registered default 0 of the reserved-failure scenario lever, whose non-zero values a run sets with --fill-finish-reserved-failure; registered default 0 of the reserved-backup mitigation lever, whose non-zero values a run sets with --fill-finish-reserved-backups; registered default 0 of the correlated-failure common-cause lever Q (a reserved node fails if its illustrative region's common-cause draw fails, probability Q, one draw per region, or its own per-node draw fails, P), whose non-zero values a run sets with --fill-finish-reserved-common-cause. Rationale and published sources: docs/literature-priors.md section 4; no published reserved-failure rate was found, so non-zero values are an uncalibrated what-if, not an estimate. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",
+      "calibration": "uncalibrated",
+      "calibration_reference": null,
+      "value_sha256": "8aed642bf5118b9d3c859bd4be35ecac75b6e873cce34e7b6f554b06f75550d7"
+    },
+    {
       "id": "fill_finish_reservation.reserved_failure_probability",
       "kind": "fill_finish_reservation",
       "source": "Opt-in priors of fill-finish waits before a first fill (simulation/fixtures/fill_finish_reservation.json): acquisition lead time for capacity not reserved in advance, used when a run sets a reserved share; activation lag for reserved capacity, used when a run sets --fill-finish-activation-lag; registered default 0 of the reserved-failure scenario lever, whose non-zero values a run sets with --fill-finish-reserved-failure; registered default 0 of the reserved-backup mitigation lever, whose non-zero values a run sets with --fill-finish-reserved-backups. Rationale and published sources: docs/literature-priors.md section 4; no published reserved-failure rate was found, so non-zero values are an uncalibrated what-if, not an estimate. Informs a prior only; uncalibrated, and not measured from any real manufacturer or programme.",

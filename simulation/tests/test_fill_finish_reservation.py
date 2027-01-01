@@ -27,11 +27,13 @@ from simulation.twin.des import (  # noqa: E402
     fill_finish_activity_ids,
     fill_finish_lead_stream,
     load_fill_finish_reservation_config,
+    fill_finish_reserved_common_cause_stream,
     fill_finish_reserved_failure_stream,
     load_graph,
     load_twin_config,
     reserved_fill_finish_node_fails,
     reserved_fill_finish_nodes,
+    reserved_region_common_cause_fails,
     simulate_programmes,
     simulate_response,
 )
@@ -90,11 +92,13 @@ def lag(node_id, dist=None):
     return dist.sample(RandomStreams(SEED).stream(fill_finish_activation_stream(node_id)))
 
 
-def reservation(reserved=(), clock="binding", dist=None, activation_lag=None, failure=0.0, backups=0):
+def reservation(reserved=(), clock="binding", dist=None, activation_lag=None, failure=0.0, backups=0,
+                common_cause=0.0):
     return FillFinishReservation(reserved_nodes=list(reserved), clock=clock,
                                  lead_time=dist or load_fill_finish_reservation_config().acquisition_lead_time_days,
                                  activation_lag=activation_lag, reserved_failure_probability=failure,
-                                 reserved_backups=backups)
+                                 reserved_backups=backups,
+                                 reserved_common_cause_probability=common_cause)
 
 
 def test_fixture_is_the_documented_prior():
@@ -103,6 +107,7 @@ def test_fixture_is_the_documented_prior():
     assert cfg.activation_lag_days == Triangular(low=7, mode=30, high=60)
     assert cfg.reserved_failure_probability == 0.0  # registered default: lever off
     assert cfg.reserved_backups == 0  # registered default: mitigation off
+    assert cfg.reserved_common_cause_probability == 0.0  # registered default: common cause off
     assert "docs/literature-priors.md" in cfg.assumptions_note
 
 
@@ -191,19 +196,25 @@ def test_register_covers_the_new_parameter():
     lag_pid = "fill_finish_reservation.activation_lag_days"
     fail_pid = "fill_finish_reservation.reserved_failure_probability"
     backup_pid = "fill_finish_reservation.reserved_backups"
+    common_pid = "fill_finish_reservation.reserved_common_cause_probability"
     assert params[pid].kind == "fill_finish_reservation"
     assert params[lag_pid].kind == "fill_finish_reservation"
     assert params[fail_pid].kind == "fill_finish_reservation" and params[fail_pid].value == 0.0
     assert params[backup_pid].kind == "fill_finish_reservation" and params[backup_pid].value == 0
+    assert params[common_pid].kind == "fill_finish_reservation" and params[common_pid].value == 0.0
     entry = load_register().by_id()[pid]
     lag_entry = load_register().by_id()[lag_pid]
     fail_entry = load_register().by_id()[fail_pid]
     backup_entry = load_register().by_id()[backup_pid]
+    common_entry = load_register().by_id()[common_pid]
     assert entry.calibration == "uncalibrated" and "docs/literature-priors.md" in entry.source
     assert lag_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in lag_entry.source
     assert fail_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in fail_entry.source
     assert "what-if" in fail_entry.source and "not an estimate" in fail_entry.source
     assert backup_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in backup_entry.source
+    assert common_entry.calibration == "uncalibrated" and "docs/literature-priors.md" in common_entry.source
+    assert "what-if" in common_entry.source and "not an estimate" in common_entry.source
+    assert "illustrative region" in common_entry.source
     assert check(load_register(), params).ok
 
 
@@ -228,7 +239,7 @@ def test_monte_carlo_opt_in_is_recorded_deterministic_and_off_by_default():
     arm = r1["arms"][0]
     assert arm["fill_finish_reserved_share"] == 0.0 and arm["fill_finish_lead_time_clock"] == "binding"
     assert r1["config"]["fill_finish_reservation"]["acquisition_lead_time_days"]["mode"] == 60
-    assert r1["register"]["parameters_used"] == r_off["register"]["parameters_used"] + 4
+    assert r1["register"]["parameters_used"] == r_off["register"]["parameters_used"] + 5
     assert arm["metrics"]["fill_finish_reservation"]["share_bound_node_reserved"] == 0.0
     later = sum(1 for a, b in zip(r1["arms"][0]["replicates"], r_off["arms"][0]["replicates"])
                 if a["milestones"]["days_to_first_gmp_lot"] != b["milestones"]["days_to_first_gmp_lot"])
@@ -749,14 +760,153 @@ def test_comparison_includes_the_reserved_backup_sweep():
 
 def test_section_4_backup_rows_carry_the_exact_suffix():
     """Every backup row in docs/literature-priors.md section 4 ends its label
-    with the exact suffix the one label function produces (#163)."""
-    from simulation.monte_carlo.compare_fill_finish_reservation import BACKUP_ROW_SUFFIX, row_label
+    with the exact suffix the one label function produces (#163, #166)."""
+    from simulation.monte_carlo.compare_fill_finish_reservation import (BACKUP_ROW_SUFFIX,
+                                                                        correlated_row_suffix, row_label)
 
     text = (ROOT / "docs/literature-priors.md").read_text(encoding="utf-8")
     section = text.split("## 4. Fill-finish lead time", 1)[1].split("\n## 5.", 1)[0]
     rows = [line for line in section.splitlines() if line.startswith("|") and ", backups " in line]
-    assert len(rows) == 12  # 3 arms x P = 0.1/0.25 x 1/2 backups
-    for line in rows:
+    independent = [line for line in rows if "independent failures" in line]
+    correlated = [line for line in rows if "correlated failures" in line]
+    assert len(independent) == 12  # 3 arms x P = 0.1/0.25 x 1/2 backups
+    assert len(correlated) == 12  # 3 arms x Q = 0/0.25/0.5/1 at P = 0.25, 2 backups
+    for line in independent:
         label = line.split("|")[2].strip()
         assert label.endswith(BACKUP_ROW_SUFFIX), label
         assert label in {row_label(1.0, p, n) for p in (0.1, 0.25) for n in (1, 2)}, label
+    for line in correlated:
+        label = line.split("|")[2].strip()
+        assert label in {row_label(1.0, 0.25, 2, q) for q in (0.0, 0.25, 0.5, 1.0)}, label
+        assert any(label.endswith(correlated_row_suffix(q)) for q in (0.0, 0.25, 0.5, 1.0)), label
+
+
+def _with_regions(nodes, regions):
+    return [n.model_copy(update={"region": regions[n.id]}) if n.id in regions else n for n in nodes]
+
+
+def test_common_cause_q0_leaves_the_run_unchanged(twin):
+    nodes, draws, scenario, cmos = world(fill_finish_nodes=4)
+    plain = single(nodes, draws, scenario, twin, reservation(cmos, failure=0.25, backups=2))
+    q0 = single(nodes, draws, scenario, twin,
+                reservation(cmos, failure=0.25, backups=2, common_cause=0.0))
+    assert q0.model_dump_json() == plain.model_dump_json()  # Q = 0 draws and adds nothing
+    from simulation.monte_carlo.run_mc import ArmConfig, load_arm, report_bytes, run_experiment
+
+    base = load_arm(ARMS / "arm_4_nodes.json")
+    assert base.fill_finish_reserved_common_cause is None
+    arm_q0 = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0,
+                                           fill_finish_reserved_failure=0.25,
+                                           fill_finish_reserved_backups=2,
+                                           fill_finish_reserved_common_cause=0.0))
+    arm_plain = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0,
+                                              fill_finish_reserved_failure=0.25,
+                                              fill_finish_reserved_backups=2))
+    r_q0, _ = run_experiment([arm_q0], base_seed=SEED, n=14, early_stop=False)
+    r_plain, _ = run_experiment([arm_plain], base_seed=SEED, n=14, early_stop=False)
+    assert report_bytes(r_q0) == report_bytes(r_plain)  # Q = 0 writes and draws nothing
+    assert "fill_finish_reserved_common_cause" not in r_q0["arms"][0]
+
+
+def test_common_cause_q1_same_region_backups_recover_nothing(twin):
+    nodes, draws, scenario, cmos = world(fill_finish_nodes=4)
+    nodes = _with_regions(nodes, {c: "illustrative_region_A" for c in cmos})
+    # P = 0 isolates Q: at Q = 1 the primary and every same-region backup fail.
+    on = single(nodes, draws, scenario, twin,
+                reservation(cmos, failure=0.0, backups=3, common_cause=1.0))
+    assert on.fill_finish_node == cmos[0]  # no backup left: lead-time wait as before
+    assert on.milestones["days_to_first_gmp_lot"] == pytest.approx(67.0 + lead(cmos[0]))
+    assert [e.type for e in on.events if e.type.startswith("fill_finish_backup")] == \
+        ["fill_finish_backup_failed"] * 3
+
+
+def test_common_cause_other_region_backup_recovers(twin):
+    nodes, draws, scenario, cmos = world(fill_finish_nodes=4)
+    # Seed 11 common-cause draws: region A 0.198, region C 0.839, so at Q = 0.5
+    # region A fails together and region C does not.
+    nodes = _with_regions(nodes, {cmos[0]: "illustrative_region_A", cmos[1]: "illustrative_region_A",
+                                  cmos[2]: "illustrative_region_C", cmos[3]: "illustrative_region_C"})
+    off = single(nodes, draws, scenario, twin)
+    on = single(nodes, draws, scenario, twin,
+                reservation(cmos, failure=0.0, backups=3, common_cause=0.5))
+    # The same-region backup shares the common cause; the other-region one activates.
+    assert on.fill_finish_node == cmos[2]
+    assert on.milestones == off.milestones
+    kinds = [e.type for e in on.events if e.type.startswith("fill_finish_backup")]
+    assert kinds == ["fill_finish_backup_failed", "fill_finish_backup"]
+
+
+def test_common_cause_draw_nests_across_q_and_combines_with_p():
+    for region in ("illustrative_region_A", "illustrative_region_B", "illustrative_region_C"):
+        assert not reserved_region_common_cause_fails(region, 0.0, RandomStreams(7))
+        assert reserved_region_common_cause_fails(region, 1.0, RandomStreams(7))
+        draw = RandomStreams(7).stream(fill_finish_reserved_common_cause_stream(region)).random()
+        for q in (0.1, 0.25, 0.5):
+            assert reserved_region_common_cause_fails(region, q, RandomStreams(7)) == (draw < q)
+    shared = RandomStreams(7)  # one draw per region: repeated asks on one streams object agree
+    assert reserved_region_common_cause_fails("illustrative_region_A", 0.5, shared) == \
+        reserved_region_common_cause_fails("illustrative_region_A", 0.5, shared)
+    low = {r for r in ("illustrative_region_A", "illustrative_region_B", "illustrative_region_C")
+           if reserved_region_common_cause_fails(r, 0.25, RandomStreams(7))}
+    high = {r for r in ("illustrative_region_A", "illustrative_region_B", "illustrative_region_C")
+            if reserved_region_common_cause_fails(r, 0.75, RandomStreams(7))}
+    assert low <= high
+    with pytest.raises(ValueError):
+        reserved_region_common_cause_fails("illustrative_region_A", 1.5, RandomStreams(7))
+    # Q or P: either draw failing fails the node; neither failing leaves it up.
+    node, region = "VP-01", "illustrative_region_A"
+    assert reserved_fill_finish_node_fails(node, 0.0, RandomStreams(7),
+                                           region=region, common_cause_probability=1.0)
+    assert reserved_fill_finish_node_fails(node, 1.0, RandomStreams(7),
+                                           region=region, common_cause_probability=0.0)
+    assert not reserved_fill_finish_node_fails(node, 0.0, RandomStreams(7),
+                                               region=region, common_cause_probability=0.0)
+    with pytest.raises(ValueError):
+        reserved_fill_finish_node_fails(node, 0.0, RandomStreams(7), common_cause_probability=0.5)
+
+
+def test_monte_carlo_common_cause_is_recorded_deterministic_and_mitigates_less(twin):
+    from simulation.monte_carlo.run_mc import ArmConfig, load_arm, report_bytes, run_experiment
+
+    base = load_arm(ARMS / "arm_4_nodes.json")
+    with pytest.raises(ValidationError):
+        ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_common_cause=1.2))
+    with pytest.raises(ValidationError):  # backups still need a failure lever, P or Q
+        ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_backups=1,
+                                      fill_finish_reserved_common_cause=0.0))
+    backed_q = ArmConfig.model_validate(dict(base.model_dump(), fill_finish_reserved_share=1.0,
+                                             fill_finish_reserved_backups=2,
+                                             fill_finish_reserved_common_cause=1.0))
+    r1, _ = run_experiment([backed_q], base_seed=SEED, n=28, early_stop=False)
+    r2, _ = run_experiment([backed_q], base_seed=SEED, n=28, early_stop=False)
+    assert report_bytes(r1) == report_bytes(r2)  # same seed, same bytes
+    assert r1["arms"][0]["fill_finish_reserved_common_cause"] == 1.0
+    assert r1["config"]["fill_finish_reservation"]["reserved_common_cause_probability"] == 0.0
+
+
+def test_comparison_includes_the_common_cause_sweep():
+    from simulation.monte_carlo.compare_fill_finish_reservation import (compare, comparison_bytes,
+                                                                        correlated_row_suffix,
+                                                                        render_markdown, row_label)
+    from simulation.monte_carlo.run_mc import load_arm
+
+    arms = [load_arm(ARMS / "arm_4_nodes.json")]
+    variants = tuple((row_label(1.0, 0.25, 2, q), 1.0, "binding", False, 0.25, 2, q)
+                     for q in (0.0, 0.25, 0.5, 1.0))
+    a = compare(arms, 5, 14, variants=variants)
+    b = compare(arms, 5, 14, variants=variants)
+    assert comparison_bytes(a) == comparison_bytes(b)
+    res = a["results"]["4 nodes"]
+    slips = [res[row_label(1.0, 0.25, 2, q)]["versus_default"]["first_lot_mean_difference_days"]
+             for q in (0.0, 0.25, 0.5, 1.0)]
+    assert slips == sorted(slips)  # backup benefit only shrinks as Q rises (common random numbers)
+    assert [v["fill_finish_reserved_common_cause"] for v in a["config"]["variants"]] == \
+        [0.0, 0.25, 0.5, 1.0]
+    assert row_label(1.0, 0.25, 2, 0.5) == ("reserved 100%, failure P=0.25, backups 2 "
+                                            "(what-if; correlated failures Q=0.5; "
+                                            "spare-reservation cost not modelled)")
+    assert correlated_row_suffix(1.0) == \
+        "(what-if; correlated failures Q=1; spare-reservation cost not modelled)"
+    for q in (0.0, 0.25, 0.5, 1.0):  # option D counts stay on correlated rows too
+        assert res[row_label(1.0, 0.25, 2, q)]["spare_reservations_held"] == 2
+    assert f"| 4 nodes | {row_label(1.0, 0.25, 2, 1.0)} |" in render_markdown(a)
